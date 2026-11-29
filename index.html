@@ -1,7 +1,6 @@
 <!DOCTYPE html>
 <html lang="ko">
 <head>
-<script src="coi-serviceworker.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>레이팅 2000 마스터 AI 체스 트레이너</title>
@@ -164,7 +163,7 @@ const pieceValues = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
 let sfWorker = null, sfReady = false, sfCallback = null;
 function initStockfish() {
   try {
-    sfWorker = new Worker('stockfish-19-lite.js');
+    sfWorker = new Worker('stockfish-19-lite-single.js');
     sfWorker.onmessage = function(e) {
       const line = String(e.data);
       if (line.includes('uciok')) {
