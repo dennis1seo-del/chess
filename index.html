@@ -1,0 +1,1127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>레이팅 2000 마스터 AI 체스 트레이너</title>
+<style>
+  body { font-family: -apple-system, 'Malgun Gothic', sans-serif; background: #1a1917; color: #fff; display: flex; justify-content: center; align-items: center; min-height: 100vh; margin: 0; padding: 12px; box-sizing: border-box; }
+  .container { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; background: #2c2b29; padding: 18px; border-radius: 12px; box-shadow: 0 12px 35px rgba(0,0,0,0.65); position: relative; max-width: 1060px; }
+  .board-section { display: flex; gap: 10px; align-items: flex-end; }
+  .eval-wrap { width: 24px; height: 536px; background: #141312; border: 2px solid #444; border-radius: 6px; overflow: hidden; display: flex; flex-direction: column; justify-content: space-between; position: relative; }
+  .eval-top-bar { background: #333; width: 100%; height: 50%; transition: height 0.4s ease; }
+  .eval-bot-bar { background: #f3f4f6; width: 100%; flex-grow: 1; }
+  .eval-text { position: absolute; width: 100%; text-align: center; font-size: 11px; font-weight: bold; z-index: 2; }
+  .board-wrap { position: relative; width: 536px; height: 536px; }
+  .board { display: grid; grid-template-columns: repeat(8, 66px); grid-template-rows: repeat(8, 66px); border: 4px solid #141312; touch-action: manipulation; }
+  .arrow-layer { position: absolute; top: 4px; left: 4px; width: 528px; height: 528px; pointer-events: none; z-index: 5; }
+  .square { width: 66px; height: 66px; display: flex; justify-content: center; align-items: center; font-size: 46px; cursor: pointer; position: relative; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .light { background: #eeeed2; color: #000; }
+  .dark { background: #769656; color: #000; }
+  .selected { background: #baca44 !important; }
+  .hint::after { content: ''; width: 18px; height: 18px; background: rgba(0, 0, 0, 0.28); border-radius: 50%; position: absolute; }
+  .capture-hint::after { content: ''; width: 54px; height: 54px; border: 4px solid rgba(220, 50, 50, 0.75); border-radius: 50%; position: absolute; box-sizing: border-box; }
+  .last-move { background: rgba(255, 255, 0, 0.38) !important; }
+  .in-check { background: radial-gradient(circle, #ef4444 25%, transparent 75%) !important; }
+  .coord-rank { position: absolute; top: 3px; left: 4px; font-size: 11px; font-weight: bold; pointer-events: none; }
+  .coord-file { position: absolute; bottom: 2px; right: 4px; font-size: 11px; font-weight: bold; pointer-events: none; }
+  .light .coord-rank, .light .coord-file { color: #769656; }
+  .dark .coord-rank, .dark .coord-file { color: #eeeed2; }
+  .panel { width: 420px; max-width: 100%; display: flex; flex-direction: column; justify-content: space-between; min-height: 574px; }
+  .top-bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 6px; }
+  .mode-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+  .tab-btn { flex: 1; padding: 10px 6px; border: none; border-radius: 6px; font-weight: bold; cursor: pointer; background: #3d3b39; color: #bbb; font-size: 13px; }
+  .tab-btn.active { background: #3b82f6; color: #fff; }
+  select, .tool-btn { padding: 6px 8px; border-radius: 6px; background: #3d3b39; color: #fff; border: 1px solid #666; font-weight: bold; font-size: 12px; cursor: pointer; }
+  .tool-btn.on { background: #2563eb; border-color: #60a5fa; }
+  .box { background: #22211f; padding: 12px; border-radius: 8px; margin-bottom: 9px; overflow-y: auto; }
+  .rec-box { border-left: 5px solid #3b82f6; flex: 1.25; }
+  .coach-box { border-left: 5px solid #81b64c; flex: 0.95; }
+  .box-title { font-weight: bold; margin-bottom: 7px; font-size: 13.5px; display: flex; justify-content: space-between; align-items: center; }
+  .rec-item { background: #2d2c29; padding: 8px 10px; border-radius: 6px; margin-bottom: 6px; cursor: pointer; border: 1px solid #3e3c39; }
+  .rec-item:hover { background: #383632; border-color: #60a5fa; }
+  .rec-header { font-weight: bold; font-size: 13px; margin-bottom: 3px; display: flex; justify-content: space-between; }
+  .rec-reason { font-size: 12px; color: #ccc; line-height: 1.4; }
+  .badge-1 { color: #38bdf8; }
+  .badge-2 { color: #60a5fa; }
+  .badge-3 { color: #93c5fd; }
+  .coach-msg { line-height: 1.5; font-size: 13px; color: #e0e0e0; }
+  .ai-intent { background: #2e2625; border-left: 3px solid #f87171; padding: 7px 10px; border-radius: 4px; margin-bottom: 7px; font-size: 12.5px; }
+  .blunder-alert { background: #451a1a; border: 1px solid #ef4444; padding: 8px 10px; border-radius: 6px; margin-bottom: 7px; color: #fca5a5; font-size: 12.5px; }
+  .controls { display: flex; gap: 8px; }
+  button.ctrl { flex: 1; padding: 11px; font-size: 13.5px; font-weight: bold; border: none; border-radius: 6px; cursor: pointer; background: #81b64c; color: white; }
+  button.secondary { background: #4b4847; }
+  .status { font-size: 14px; font-weight: bold; color: #fff; flex: 1; }
+  .engine-badge { font-size: 11px; padding: 3px 6px; border-radius: 4px; background: #1e3a8a; color: #93c5fd; }
+  .promo-overlay { display: none; position: absolute; inset: 0; background: rgba(0,0,0,0.75); justify-content: center; align-items: center; border-radius: 12px; z-index: 20; }
+  .promo-box { background: #2c2b29; padding: 20px; border-radius: 10px; text-align: center; border: 2px solid #81b64c; }
+  .promo-choices { display: flex; gap: 12px; margin-top: 15px; }
+  .promo-piece { font-size: 48px; background: #eeeed2; color: #000; width: 68px; height: 68px; display: flex; justify-content: center; align-items: center; border-radius: 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="promo-overlay" id="promoOverlay">
+    <div class="promo-box">
+      <div style="font-weight:bold; font-size:16px;">👑 폰 승진! 기물을 선택하세요</div>
+      <div class="promo-choices" id="promoChoices"></div>
+    </div>
+  </div>
+  <div class="board-section">
+    <div class="eval-wrap" title="실시간 형세 평가 막대 (아래쪽이 유리함)">
+      <div class="eval-text" style="top:6px; color:#aaa;" id="evalTop">0.0</div>
+      <div class="eval-top-bar" id="evalTopBar"></div>
+      <div class="eval-bot-bar" id="evalBotBar"></div>
+      <div class="eval-text" style="bottom:6px; color:#111;" id="evalBot">0.0</div>
+    </div>
+    <div>
+      <div class="top-bar">
+        <div class="status" id="status">당신의 차례입니다.</div>
+        <span class="engine-badge" id="engineBadge">엔진 로딩...</span>
+        <button class="tool-btn" id="soundToggle" onclick="toggleSound()">🔊</button>
+        <select id="sideSelect" onchange="changePlayerSide()">
+          <option value="w" selected>진영: 백(White)</option>
+          <option value="b">진영: 흑(Black)</option>
+        </select>
+        <select id="difficulty">
+          <option value="1200">AI: 1200</option>
+          <option value="1600">AI: 1600</option>
+          <option value="2000" selected>AI: 2000</option>
+          <option value="2600">AI: 마스터</option>
+        </select>
+      </div>
+      <div class="board-wrap">
+        <div class="board" id="board"></div>
+        <svg class="arrow-layer" id="arrowLayer" viewBox="0 0 528 528"></svg>
+      </div>
+    </div>
+  </div>
+  <div class="panel">
+    <div class="mode-tabs">
+      <button class="tab-btn active" id="tabGame" onclick="switchMode('game')">⚔️ 실전 대국</button>
+      <button class="tab-btn" id="tabPuzzle" onclick="switchMode('puzzle')">🧩 전술 퍼즐</button>
+      <button class="tab-btn" id="tabOpening" onclick="switchMode('opening')">📖 오프닝 학습</button>
+    </div>
+    <div id="puzzleFilterBar" style="display:none; margin-bottom:8px;">
+      <select id="puzzleRatingSelect" onchange="changePuzzleRating()" style="width:100%; padding:8px; font-size:13px; background:#3d3b39; color:#fff; border:1px solid #3b82f6;">
+        <option value="all">🧩 전체 레이팅 퍼즐 모아보기 (800 ~ 2000+)</option>
+        <option value="800">🟢 입문 ~ 초급 (레이팅 800 ~ 1200 | 1~2수)</option>
+        <option value="1400">🟡 중급 전술 (레이팅 1200 ~ 1600 | 2~3수)</option>
+        <option value="2000">🔴 상급 ~ 마스터 (레이팅 1600 ~ 2000+ | 3~4수 연속)</option>
+      </select>
+    </div>
+    <div id="openingFilterBar" style="display:none; margin-bottom:8px;">
+      <select id="openingSelect" onchange="loadOpening()" style="width:100%; padding:8px; font-size:13px; background:#3d3b39; color:#fff; border:1px solid #81b64c;">
+        <option value="0">1. 이탈리아 게임 (지우코 피아노) - 백 정통 공격</option>
+        <option value="1">2. 루이 로페즈 (스페인 게임) - 마스터 정석</option>
+        <option value="2">3. 런던 시스템 - 초보~2000 만능 견고함</option>
+        <option value="3">4. 퀸즈 갬빗 - 중앙 지배의 교과서</option>
+        <option value="4">5. 시실리안 디펜스 (백 오픈 대응)</option>
+        <option value="5">6. 카로칸 디펜스 (백 어드밴스 대응)</option>
+      </select>
+    </div>
+    <div class="box rec-box" id="recBox">
+      <div class="box-title" style="color:#60a5fa;">
+        <span>🧭 추천 후보수 Top 3</span>
+        <button class="tool-btn on" id="arrowToggle" onclick="toggleArrows()">🏹 파란 화살표 ON</button>
+      </div>
+      <div id="recList">분석 중...</div>
+    </div>
+    <div class="box coach-box">
+      <div class="box-title" style="color:#81b64c;" id="coachTitle">🎓 코치 & 상대 의도 분석</div>
+      <div class="coach-msg" id="coachMsg">
+        스톡피쉬 19 연동, 흑/백 진영 선택, 평가 막대, 블런더 경고, 파란 화살표, 스마트 퍼즐, 오프닝 학습이 모두 준비되었습니다!
+      </div>
+    </div>
+    <div class="controls" id="gameControls">
+      <button class="ctrl secondary" onclick="undoMove()">↩ 무르기</button>
+      <button class="ctrl" onclick="resetGame()">🔄 새 게임</button>
+    </div>
+    <div class="controls" id="puzzleControls" style="display:none;">
+      <button class="ctrl secondary" onclick="showPuzzleHint()">💡 퍼즐 힌트</button>
+      <button class="ctrl" onclick="nextPuzzle()">⏭ 다음 퍼즐</button>
+    </div>
+    <div class="controls" id="openingControls" style="display:none;">
+      <button class="ctrl secondary" onclick="showOpeningHint()">💡 다음 수 힌트</button>
+      <button class="ctrl" onclick="loadOpening()">🔄 처음부터 반복</button>
+    </div>
+  </div>
+</div>
+<script>
+const boardEl = document.getElementById('board');
+const arrowLayer = document.getElementById('arrowLayer');
+const coachEl = document.getElementById('coachMsg');
+const statusEl = document.getElementById('status');
+const recListEl = document.getElementById('recList');
+const promoOverlay = document.getElementById('promoOverlay');
+const engineBadge = document.getElementById('engineBadge');
+
+const pieceIcons = { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚', P: '♙', R: '♖', N: '♘', B: '♗', Q: '♕', K: '♔' };
+const pieceNames = { p: '폰', n: '나이트', b: '비숍', r: '룩', q: '퀸', k: '킹' };
+const pieceValues = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
+
+let sfWorker = null, sfReady = false, sfCallback = null;
+function initStockfish() {
+  try {
+    sfWorker = new Worker('stockfish-19-lite.js');
+    sfWorker.onmessage = function(e) {
+      const line = String(e.data);
+      if (line.includes('uciok')) {
+        sfReady = true;
+        engineBadge.textContent = '⚡ Stockfish 19 연동됨';
+        engineBadge.style.background = '#14532d';
+        engineBadge.style.color = '#86efac';
+        if (appMode === 'game' && turn === playerColor) analyzeTop3ForPlayer();
+      }
+      if (sfCallback) sfCallback(line);
+    };
+    sfWorker.onerror = function() { fallbackToLocalEngine(); };
+    sfWorker.postMessage('uci');
+    setTimeout(() => { if (!sfReady) fallbackToLocalEngine(); }, 4000);
+  } catch (err) {
+    fallbackToLocalEngine();
+  }
+}
+function fallbackToLocalEngine() {
+  sfReady = false;
+  engineBadge.textContent = '🧠 내장 4수 엔진';
+  engineBadge.style.background = '#374151';
+  engineBadge.style.color = '#d1d5db';
+}
+
+function boardToFEN(s, activeTurn) {
+  let fen = '';
+  for (let r = 0; r < 8; r++) {
+    let emptyCnt = 0;
+    for (let c = 0; c < 8; c++) {
+      const p = s.board.at(r).at(c);
+      if (!p) emptyCnt++;
+      else { if (emptyCnt > 0) { fen += emptyCnt; emptyCnt = 0; } fen += p; }
+    }
+    if (emptyCnt > 0) fen += emptyCnt;
+    if (r < 7) fen += '/';
+  }
+  let cStr = '';
+  if (s.castle.wK) cStr += 'K';
+  if (s.castle.wQ) cStr += 'Q';
+  if (s.castle.bK) cStr += 'k';
+  if (s.castle.bQ) cStr += 'q';
+  if (!cStr) cStr = '-';
+  const epStr = s.ep ? toCoord(s.ep.r, s.ep.c) : '-';
+  return `${fen} ${activeTurn} ${cStr} ${epStr} 0 ${Math.floor(moveCount / 2) + 1}`;
+}
+
+function uciToMoveObj(uci, s, color) {
+  if (!uci || uci.length < 4) return null;
+  const fc = uci.charCodeAt(0) - 97, fr = 8 - parseInt(uci.charAt(1), 10);
+  const tc = uci.charCodeAt(2) - 97, tr = 8 - parseInt(uci.charAt(3), 10);
+  const promo = uci.length > 4 ? uci.charAt(4) : null;
+  const legal = getAllLegalMoves(s, color);
+  const found = legal.find(m => m.fr === fr && m.fc === fc && m.tr === tr && m.tc === tc);
+  if (found && promo) found.promo = color === 'w' ? promo.toUpperCase() : promo.toLowerCase();
+  return found || null;
+}
+let soundEnabled = true, showArrows = true, audioCtx = null;
+function toggleSound() {
+  soundEnabled = !soundEnabled;
+  document.getElementById('soundToggle').textContent = soundEnabled ? '🔊' : '🔇';
+}
+function toggleArrows() {
+  showArrows = !showArrows;
+  const btn = document.getElementById('arrowToggle');
+  btn.textContent = showArrows ? '🏹 파란 화살표 ON' : '🏹 파란 화살표 OFF';
+  btn.classList.toggle('on', showArrows);
+  drawArrows();
+}
+function playSound(type) {
+  if (!soundEnabled) return;
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const now = audioCtx.currentTime, osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  if (type === 'move') {
+    osc.type = 'triangle'; osc.frequency.setValueAtTime(190, now); osc.frequency.exponentialRampToValueAtTime(90, now + 0.08);
+    gain.gain.setValueAtTime(0.25, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+    osc.start(now); osc.stop(now + 0.08);
+  } else if (type === 'capture') {
+    osc.type = 'sawtooth'; osc.frequency.setValueAtTime(280, now); osc.frequency.exponentialRampToValueAtTime(65, now + 0.14);
+    gain.gain.setValueAtTime(0.3, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.14);
+    osc.start(now); osc.stop(now + 0.14);
+  } else if (type === 'castle') {
+    osc.type = 'sine'; osc.frequency.setValueAtTime(260, now); osc.frequency.setValueAtTime(340, now + 0.08);
+    gain.gain.setValueAtTime(0.25, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.18);
+    osc.start(now); osc.stop(now + 0.18);
+  } else if (type === 'check' || type === 'blunder') {
+    osc.type = 'square'; osc.frequency.setValueAtTime(type === 'blunder' ? 220 : 520, now); osc.frequency.setValueAtTime(type === 'blunder' ? 160 : 680, now + 0.1);
+    gain.gain.setValueAtTime(0.22, now); gain.gain.exponentialRampToValueAtTime(0.01, now + 0.24);
+    osc.start(now); osc.stop(now + 0.24);
+  }
+}
+
+const posTable = [
+  [-20,-10,-10, -5, -5,-10,-10,-20],
+  [-10,  5,  5,  5,  5,  5,  5,-10],
+  [-10,  5, 15, 20, 20, 15,  5,-10],
+  [ -5,  5, 20, 30, 30, 20,  5, -5],
+  [ -5,  5, 20, 30, 30, 20,  5, -5],
+  [-10,  5, 15, 20, 20, 15,  5,-10],
+  [-10,  5,  5,  0,  0,  5,  5,-10],
+  [-20,-10,-10, -5, -5,-10,-10,-20]
+];
+
+const openingBookBlack = {
+  'e4': [
+    { fr: 1, fc: 4, tr: 3, tc: 4, name: '오픈 게임 (1...e5)', desc: '중앙을 정면으로 맞받아치며 대칭적인 기물 전개를 노립니다.' },
+    { fr: 1, fc: 2, tr: 3, tc: 2, name: '시실리안 디펜스 (1...c5)', desc: '비대칭 구조를 만들어 백의 d4 돌파를 억제하고 역습을 노립니다.' },
+    { fr: 1, fc: 4, tr: 2, tc: 4, name: '프렌치 디펜스 (1...e6)', desc: '다음 턴 d5 전진을 준비하며 견고한 폰 사슬을 구축합니다.' },
+    { fr: 1, fc: 2, tr: 2, tc: 2, name: '카로칸 디펜스 (1...c6)', desc: '중앙 안정성을 최우선으로 두며 d5 반격을 준비합니다.' }
+  ],
+  'd4': [
+    { fr: 1, fc: 3, tr: 3, tc: 3, name: '퀸즈 갬빗 디클라인드 (1...d5)', desc: '중앙 d5 칸을 점령해 백의 공간 확장을 저지합니다.' },
+    { fr: 0, fc: 6, tr: 2, tc: 5, name: '인디언 디펜스 (1...Nf6)', desc: '폰 대신 나이트를 먼저 전개해 e4 장악을 견제합니다.' }
+  ]
+};
+
+const openingBookWhite = [
+  { fr: 6, fc: 4, tr: 4, tc: 4, name: '킹스 폰 오프닝 (1.e4)', desc: '중앙 e4를 선점하고 비숍과 퀸의 활동로를 여는 가장 공격적인 첫 수입니다.' },
+  { fr: 6, fc: 3, tr: 4, tc: 3, name: '퀸즈 폰 오프닝 (1.d4)', desc: '중앙 d4를 퀸의 보호 아래 단단히 장악하며 전략적인 게임을 이끕니다.' },
+  { fr: 6, fc: 2, tr: 4, tc: 2, name: '잉글리시 오프닝 (1.c4)', desc: '측면에서 중앙 d5 칸을 통제하며 유연한 전개를 구사합니다.' },
+  { fr: 7, fc: 6, tr: 5, tc: 5, name: '레티 오프닝 (1.Nf3)', desc: '폰 구조를 숨긴 채 나이트를 먼저 꺼내 중앙을 제압합니다.' }
+];
+const puzzles = [
+  { rating: 800, title: '레이팅 850 | 백랭크 체크메이트', desc: '상대 킹이 자신의 폰들에 갇혀 뒷줄이 비어 있습니다. 한 수로 체크메이트를 만드세요!', rows: ['6k1','5ppp','8','8','8','8','5PPP','3R2K1'], line: [{ fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 800, title: '레이팅 1050 | 아라비안 메이트', desc: '구석에 몰린 킹을 나이트의 보호를 받는 룩으로 단숨에 체크메이트하세요!', rows: ['7k','8','5N2','8','8','8','8','6KR'], line: [{ fr: 7, fc: 7, tr: 0, tc: 7 }] },
+  { rating: 800, title: '레이팅 1150 | 나이트 포크로 룩 포획', desc: '나이트를 중앙으로 투입해 다음 턴 킹과 룩을 동시에 공격하는 포크를 완성하세요!', rows: ['r3k3','pp3ppp','8','8','8','2N5','PP3PPP','4K3'], line: [{ fr: 5, fc: 2, tr: 3, tc: 3 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 3, fc: 3, tr: 1, tc: 2 }] },
+  { rating: 1400, title: '레이팅 1350 | 핀(Pin) 압박으로 기물 획득', desc: '상대 나이트가 킹 앞에 묶여 움직이지 못하는 핀 상태를 이용해 기물을 따내세요!', rows: ['4k3','4n3','8','3P4','8','8','8','4R1K1'], line: [{ fr: 3, fc: 3, tr: 2, tc: 3 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 2, fc: 3, tr: 1, tc: 4 }] },
+  { rating: 1400, title: '레이팅 1500 | 바비 피셔 스타일 비숍 희생', desc: '킹 앞의 약한 h7 폰을 비숍으로 타격한 뒤, 나이트 체크로 상대 퀸을 공략하세요!', rows: ['r1bq1rk1','ppp2ppp','2n5','3np1N1','2B5','8','PPPP1PPP','R1BQ1RK1'], line: [{ fr: 4, fc: 2, tr: 1, tc: 5 }, { fr: 0, fc: 6, tr: 1, tc: 5 }, { fr: 3, fc: 6, tr: 2, tc: 4 }] },
+  { rating: 2000, title: '레이팅 1800 | 아나스타시아 메이트 콤비네이션', desc: '나이트로 도주로를 막은 뒤, 퀸을 희생해 룩으로 체크메이트를 꽂는 고전 명국 전술입니다!', rows: ['5rk1','4Nppp','8','8','8','7Q','5PPP','4R1K1'], line: [{ fr: 5, fc: 7, tr: 1, tc: 7 }, { fr: 0, fc: 6, tr: 1, tc: 7 }, { fr: 7, fc: 4, tr: 7, tc: 7 }, { fr: 1, fc: 7, tr: 0, tc: 6 }, { fr: 7, fc: 7, tr: 0, tc: 7 }] },
+  { rating: 2000, title: '레이팅 1950 | 퀸 희생 유인 백랭크 메이트', desc: '상대 수비 룩을 유인하기 위해 퀸을 과감히 희생하고 뒷줄 체크메이트를 완성하세요!', rows: ['3r2k1','5ppp','8','2Q5','8','8','5PPP','3R2K1'], line: [{ fr: 3, fc: 2, tr: 0, tc: 5 }, { fr: 0, fc: 3, tr: 0, tc: 5 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 2000, title: '레이팅 2050 | 필리도어 레거시 (질식 메이트)', desc: '퀸과 나이트의 완벽한 호흡으로 킹을 구석에 가둔 뒤, 퀸 희생 후 나이트 단독 체크메이트를 완성하세요!', rows: ['6rk','6pp','7N','4Q3','8','8','5PPP','6K1'], line: [{ fr: 3, fc: 4, tr: 1, tc: 6 }, { fr: 0, fc: 6, tr: 1, tc: 6 }, { fr: 2, fc: 7, tr: 1, tc: 5 }] }
+];
+const openingsData = [
+  {
+    name: '이탈리아 게임 (Italian Game - Giuoco Piano)',
+    summary: '가장 약한 f7 칸을 겨냥하며 빠른 전개와 캐슬링을 노리는 정통 공격 오프닝입니다.',
+    steps: [
+      { m: { fr: 6, fc: 4, tr: 4, tc: 4 }, tip: '1수 [e4]: 중앙 e4를 차지하고 킹사이드 비숍과 퀸의 길을 엽니다.' },
+      { m: { fr: 1, fc: 4, tr: 3, tc: 4 }, tip: '흑의 응수 [e5]: 똑같이 중앙을 맞받아칩니다.' },
+      { m: { fr: 7, fc: 6, tr: 5, tc: 5 }, tip: '2수 [Nf3]: 나이트를 전개하며 상대의 e5 폰을 직접 공격합니다.' },
+      { m: { fr: 0, fc: 1, tr: 2, tc: 2 }, tip: '흑의 응수 [Nc6]: 나이트로 e5 폰을 방어합니다.' },
+      { m: { fr: 7, fc: 5, tr: 4, tc: 2 }, tip: '3수 [Bc4]: 핵심 수! 상대의 가장 약한 f7 칸을 정조준합니다.' },
+      { m: { fr: 0, fc: 5, tr: 3, tc: 2 }, tip: '흑의 응수 [Bc5]: 대칭으로 비숍을 꺼내 중앙을 압박합니다.' },
+      { m: { fr: 6, fc: 2, tr: 5, tc: 2 }, tip: '4수 [c3]: 다음 턴 d4로 중앙을 완전히 장악하기 위한 핵심 준비수입니다.' },
+      { m: { fr: 0, fc: 6, tr: 2, tc: 5 }, tip: '흑의 응수 [Nf6]: 백의 e4 폰을 반격합니다.' },
+      { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '5수 [d4]: 드디어 중앙 돌파! 강력한 중앙 폰 듀오를 형성합니다.' }
+    ]
+  },
+  {
+    name: '루이 로페즈 (Ruy Lopez)',
+    summary: 'e5 폰을 지키는 나이트를 비숍으로 압박해 장기적인 중앙 주도권을 쥐는 최고급 오프닝입니다.',
+    steps: [
+      { m: { fr: 6, fc: 4, tr: 4, tc: 4 }, tip: '1수 [e4]: 중앙을 선점합니다.' },
+      { m: { fr: 1, fc: 4, tr: 3, tc: 4 }, tip: '흑의 응수 [e5]: 중앙 맞대응.' },
+      { m: { fr: 7, fc: 6, tr: 5, tc: 5 }, tip: '2수 [Nf3]: 나이트 전개 및 e5 공격.' },
+      { m: { fr: 0, fc: 1, tr: 2, tc: 2 }, tip: '흑의 응수 [Nc6]: e5 방어.' },
+      { m: { fr: 7, fc: 5, tr: 3, tc: 1 }, tip: '3수 [Bb5]: 루이 로페즈의 상징! e5를 지키는 c6 나이트를 압박합니다.' },
+      { m: { fr: 1, fc: 0, tr: 2, tc: 0 }, tip: '흑의 응수 [a6]: 비숍을 쫓아내려 합니다.' },
+      { m: { fr: 3, fc: 1, tr: 4, tc: 0 }, tip: '4수 [Ba4]: 대각선 압박을 유지하며 한 칸 물러납니다.' },
+      { m: { fr: 0, fc: 6, tr: 2, tc: 5 }, tip: '흑의 응수 [Nf6]: e4 폰을 공격합니다.' },
+      { m: { fr: 7, fc: 4, tr: 7, tc: 6, castle: 'wK' }, tip: '5수 [O-O 캐슬링]: 킹을 안전하게 피신시키고 룩으로 e4를 간접 방어합니다.' }
+    ]
+  },
+  {
+    name: '런던 시스템 (London System)',
+    summary: '상대가 무엇을 두든 탄탄한 피라미드 폰 구조를 세워 안정적으로 중반전을 여는 시스템 오프닝입니다.',
+    steps: [
+      { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '1수 [d4]: 중앙 d4를 차지합니다.' },
+      { m: { fr: 1, fc: 3, tr: 3, tc: 3 }, tip: '흑의 응수 [d5]: 중앙을 맞받아칩니다.' },
+      { m: { fr: 7, fc: 2, tr: 4, tc: 5 }, tip: '2수 [Bf4]: 런던 시스템의 핵심! 폰 사슬(e3)을 닫기 전에 어두운 칸 비숍을 먼저 밖으로 뺍니다.' },
+      { m: { fr: 0, fc: 6, tr: 2, tc: 5 }, tip: '흑의 응수 [Nf6]: 중앙 제어.' },
+      { m: { fr: 6, fc: 4, tr: 5, tc: 4 }, tip: '3수 [e3]: d4 폰을 단단히 받치고 밝은 칸 비숍의 길을 엽니다.' },
+      { m: { fr: 1, fc: 2, tr: 3, tc: 2 }, tip: '흑의 응수 [c5]: d4 중앙을 측면에서 흔듭니다.' },
+      { m: { fr: 6, fc: 2, tr: 5, tc: 2 }, tip: '4수 [c3]: c3-d4-e3 완벽한 삼각형 폰 피라미드를 완성합니다!' }
+    ]
+  },
+  {
+    name: '퀸즈 갬빗 (Queen’s Gambit)',
+    summary: '측면 c4 폰을 미끼로 던져 상대의 중앙 d5 폰을 유인하고 중앙을 독점하는 전략입니다.',
+    steps: [
+      { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '1수 [d4]: 중앙 d4 점령.' },
+      { m: { fr: 1, fc: 3, tr: 3, tc: 3 }, tip: '흑의 응수 [d5]: 중앙 d5 점령.' },
+      { m: { fr: 6, fc: 2, tr: 4, tc: 2 }, tip: '2수 [c4]: 퀸즈 갬빗! 흑의 중앙 d5 폰을 측면에서 공격합니다.' },
+      { m: { fr: 1, fc: 4, tr: 2, tc: 4 }, tip: '흑의 응수 [e6]: 폰을 잡지 않고 d5를 굳건히 지킵니다 (거절 갬빗).' },
+      { m: { fr: 7, fc: 1, tr: 5, tc: 2 }, tip: '3수 [Nc3]: 나이트를 꺼내 d5에 대한 압박을 한 번 더 가중시킵니다.' },
+      { m: { fr: 0, fc: 6, tr: 2, tc: 5 }, tip: '흑의 응수 [Nf6]: d5 방어 추가.' },
+      { m: { fr: 7, fc: 2, tr: 3, tc: 6 }, tip: '4수 [Bg5]: d5를 지키는 f6 나이트를 핀(Pin)으로 묶어버립니다!' }
+    ]
+  },
+  {
+    name: '시실리안 디펜스 (백의 오픈 시실리안 전개)',
+    summary: '흑의 날카로운 1...c5에 맞서 중앙 d4를 열어젖히고 빠른 기물 전개로 공격하는 정석입니다.',
+    steps: [
+      { m: { fr: 6, fc: 4, tr: 4, tc: 4 }, tip: '1수 [e4]: 중앙 전진.' },
+      { m: { fr: 1, fc: 2, tr: 3, tc: 2 }, tip: '흑의 응수 [c5]: 시실리안 디펜스! d4 진출을 견제합니다.' },
+      { m: { fr: 7, fc: 6, tr: 5, tc: 5 }, tip: '2수 [Nf3]: d4 돌파를 준비하며 나이트를 전개합니다.' },
+      { m: { fr: 1, fc: 3, tr: 2, tc: 3 }, tip: '흑의 응수 [d6]: e5 진출을 막고 비숍 길을 엽니다.' },
+      { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '3수 [d4]: 중앙을 과감히 열어젖힙니다!' },
+      { m: { fr: 3, fc: 2, tr: 4, tc: 3 }, tip: '흑의 응수 [cxd4]: 중앙 폰 교환.' },
+      { m: { fr: 5, fc: 5, tr: 4, tc: 3 }, tip: '4수 [Nxd4]: 나이트가 판의 한복판(d4)에 우뚝 서며 강력한 중앙 지배력을 확보합니다!' }
+    ]
+  },
+  {
+    name: '카로칸 디펜스 (백의 어드밴스 바리에이션)',
+    summary: '단단한 카로칸 수비(1...c6 2...d5)를 상대로 공간을 밀어붙여 압박하는 공격법입니다.',
+    steps: [
+      { m: { fr: 6, fc: 4, tr: 4, tc: 4 }, tip: '1수 [e4]: 중앙 점령.' },
+      { m: { fr: 1, fc: 2, tr: 2, tc: 2 }, tip: '흑의 응수 [c6]: 카로칸 디펜스 준비.' },
+      { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '2수 [d4]: 중앙에 두 개의 폰을 나란히 세웁니다.' },
+      { m: { fr: 1, fc: 3, tr: 3, tc: 3 }, tip: '흑의 응수 [d5]: e4 폰을 반격합니다.' },
+      { m: { fr: 4, fc: 4, tr: 3, tc: 4 }, tip: '3수 [e5]: 교환하지 않고 전진해 흑의 킹사이드 공간(f6)을 봉쇄합니다!' },
+      { m: { fr: 0, fc: 2, tr: 4, tc: 5 }, tip: '흑의 응수 [Bf5]: 폰 사슬을 닫기 전 비숍을 먼저 꺼냅니다.' },
+      { m: { fr: 7, fc: 6, tr: 5, tc: 5 }, tip: '4수 [Nf3]: 중앙 e5 폰을 보호하며 기물 전개를 이어갑니다.' }
+    ]
+  }
+];
+let appMode = 'game', playerColor = 'w', puzzleIdx = 0, puzzleStep = 0, openingStep = 0, filteredPuzzles = puzzles;
+let state = {}, turn = 'w', selected = null, validMoves = [], lastMove = null, history = [], moveCount = 0;
+let top3Moves = [], lastPlayerMoveNotation = '', lastPlayerFeedback = '', pendingPromotion = null, prevPlayerEval = 0;
+
+function initBoard() {
+  const rows = ['rnbqkbnr','pppppppp','........','........','........','........','PPPPPPPP','RNBQKBNR'];
+  state = { board: rows.map(r => r.split('').map(c => c === '.' ? null : c)), castle: { wK: true, wQ: true, bK: true, bQ: true }, ep: null };
+  turn = 'w'; selected = null; validMoves = []; lastMove = null; history = []; moveCount = 0;
+  lastPlayerMoveNotation = ''; lastPlayerFeedback = ''; pendingPromotion = null; prevPlayerEval = 0;
+  updateEvalBar(0);
+}
+function isWhite(p) { return p && p === p.toUpperCase(); }
+function isBlack(p) { return p && p === p.toLowerCase(); }
+function isMine(p) { return p && (playerColor === 'w' ? isWhite(p) : isBlack(p)); }
+function inBounds(r, c) { return r >= 0 && r < 8 && c >= 0 && c < 8; }
+function toCoord(r, c) { return String.fromCharCode(97 + c) + (8 - r); }
+function cloneState(s) { return { board: s.board.map(row => row.slice()), castle: { ...s.castle }, ep: s.ep ? { ...s.ep } : null }; }
+function isSquareAttacked(b, targetR, targetC, byColor) {
+  const byWhite = byColor === 'w';
+  const pawnDir = byWhite ? 1 : -1;
+  for (const dc of [-1, 1]) {
+    const pr = targetR + pawnDir, pc = targetC + dc;
+    if (inBounds(pr, pc) && b.at(pr).at(pc) === (byWhite ? 'P' : 'p')) return true;
+  }
+  const jumps = [{dr:-2,dc:-1},{dr:-2,dc:1},{dr:-1,dc:-2},{dr:-1,dc:2},{dr:1,dc:-2},{dr:1,dc:2},{dr:2,dc:-1},{dr:2,dc:1}];
+  for (const j of jumps) {
+    const nr = targetR + j.dr, nc = targetC + j.dc;
+    if (inBounds(nr, nc) && b.at(nr).at(nc) === (byWhite ? 'N' : 'n')) return true;
+  }
+  for (let dr = -1; dr <= 1; dr++) {
+    for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc === 0) continue;
+      const kr = targetR + dr, kc = targetC + dc;
+      if (inBounds(kr, kc) && b.at(kr).at(kc) === (byWhite ? 'K' : 'k')) return true;
+    }
+  }
+  const rookDirs = [{dr:-1,dc:0},{dr:1,dc:0},{dr:0,dc:-1},{dr:0,dc:1}];
+  for (const d of rookDirs) {
+    let nr = targetR + d.dr, nc = targetC + d.dc;
+    while (inBounds(nr, nc)) {
+      const p = b.at(nr).at(nc);
+      if (p) { if ((byWhite && (p === 'R' || p === 'Q')) || (!byWhite && (p === 'r' || p === 'q'))) return true; break; }
+      nr += d.dr; nc += d.dc;
+    }
+  }
+  const bishopDirs = [{dr:-1,dc:-1},{dr:-1,dc:1},{dr:1,dc:-1},{dr:1,dc:1}];
+  for (const d of bishopDirs) {
+    let nr = targetR + d.dr, nc = targetC + d.dc;
+    while (inBounds(nr, nc)) {
+      const p = b.at(nr).at(nc);
+      if (p) { if ((byWhite && (p === 'B' || p === 'Q')) || (!byWhite && (p === 'b' || p === 'q'))) return true; break; }
+      nr += d.dr; nc += d.dc;
+    }
+  }
+  return false;
+}
+
+function findKing(b, color) {
+  const kChar = color === 'w' ? 'K' : 'k';
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) if (b.at(r).at(c) === kChar) return { r, c };
+  return null;
+}
+function isKingInCheck(b, color) {
+  const kp = findKing(b, color);
+  return kp ? isSquareAttacked(b, kp.r, kp.c, color === 'w' ? 'b' : 'w') : true;
+}
+
+function getPseudoMoves(s, r, c) {
+  const b = s.board, p = b.at(r).at(c);
+  if (!p) return [];
+  const moves = [], w = isWhite(p), type = p.toLowerCase();
+  const enemy = (tr, tc) => b.at(tr).at(tc) && (w ? isBlack(b.at(tr).at(tc)) : isWhite(b.at(tr).at(tc)));
+  const empty = (tr, tc) => !b.at(tr).at(tc);
+
+  if (type === 'p') {
+    const dir = w ? -1 : 1, start = w ? 6 : 1;
+    if (inBounds(r + dir, c) && empty(r + dir, c)) {
+      moves.push({ fr: r, fc: c, tr: r + dir, tc: c });
+      if (r === start && empty(r + 2 * dir, c)) moves.push({ fr: r, fc: c, tr: r + 2 * dir, tc: c, isDoublePawn: true });
+    }
+    for (const dc of [-1, 1]) {
+      const tr = r + dir, tc = c + dc;
+      if (inBounds(tr, tc)) {
+        if (enemy(tr, tc)) moves.push({ fr: r, fc: c, tr, tc });
+        else if (s.ep && s.ep.r === tr && s.ep.c === tc) moves.push({ fr: r, fc: c, tr, tc, isEp: true });
+      }
+    }
+  } else if (type === 'n') {
+    const jumps = [{dr:-2,dc:-1},{dr:-2,dc:1},{dr:-1,dc:-2},{dr:-1,dc:2},{dr:1,dc:-2},{dr:1,dc:2},{dr:2,dc:-1},{dr:2,dc:1}];
+    for (const j of jumps) {
+      const nr = r + j.dr, nc = c + j.dc;
+      if (inBounds(nr, nc) && (empty(nr, nc) || enemy(nr, nc))) moves.push({ fr: r, fc: c, tr: nr, tc: nc });
+    }
+  } else if (type === 'k') {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const nr = r + dr, nc = c + dc;
+        if (inBounds(nr, nc) && (empty(nr, nc) || enemy(nr, nc))) moves.push({ fr: r, fc: c, tr: nr, tc: nc });
+      }
+    }
+    const opp = w ? 'b' : 'w';
+    if (w && r === 7 && c === 4 && !isSquareAttacked(b, 7, 4, opp)) {
+      if (s.castle.wK && empty(7, 5) && empty(7, 6) && b.at(7).at(7) === 'R' && !isSquareAttacked(b, 7, 5, opp) && !isSquareAttacked(b, 7, 6, opp)) moves.push({ fr: 7, fc: 4, tr: 7, tc: 6, castle: 'wK' });
+      if (s.castle.wQ && empty(7, 3) && empty(7, 2) && empty(7, 1) && b.at(7).at(0) === 'R' && !isSquareAttacked(b, 7, 3, opp) && !isSquareAttacked(b, 7, 2, opp)) moves.push({ fr: 7, fc: 4, tr: 7, tc: 2, castle: 'wQ' });
+    } else if (!w && r === 0 && c === 4 && !isSquareAttacked(b, 0, 4, opp)) {
+      if (s.castle.bK && empty(0, 5) && empty(0, 6) && b.at(0).at(7) === 'r' && !isSquareAttacked(b, 0, 5, opp) && !isSquareAttacked(b, 0, 6, opp)) moves.push({ fr: 0, fc: 4, tr: 0, tc: 6, castle: 'bK' });
+      if (s.castle.bQ && empty(0, 3) && empty(0, 2) && empty(0, 1) && b.at(0).at(0) === 'r' && !isSquareAttacked(b, 0, 3, opp) && !isSquareAttacked(b, 0, 2, opp)) moves.push({ fr: 0, fc: 4, tr: 0, tc: 2, castle: 'bQ' });
+    }
+  } else {
+    const dirs = [];
+    if (type === 'r' || type === 'q') dirs.push({dr:-1,dc:0},{dr:1,dc:0},{dr:0,dc:-1},{dr:0,dc:1});
+    if (type === 'b' || type === 'q') dirs.push({dr:-1,dc:-1},{dr:-1,dc:1},{dr:1,dc:-1},{dr:1,dc:1});
+    for (const d of dirs) {
+      let nr = r + d.dr, nc = c + d.dc;
+      while (inBounds(nr, nc)) {
+        if (empty(nr, nc)) moves.push({ fr: r, fc: c, tr: nr, tc: nc });
+        else { if (enemy(nr, nc)) moves.push({ fr: r, fc: c, tr: nr, tc: nc }); break; }
+        nr += d.dr; nc += d.dc;
+      }
+    }
+  }
+  return moves;
+}
+function applyMoveToState(s, m, promoPiece) {
+  const ns = cloneState(s), b = ns.board, piece = b.at(m.fr).at(m.fc);
+  const captured = m.isEp ? (isWhite(piece) ? 'p' : 'P') : b.at(m.tr).at(m.tc);
+  b.at(m.tr).splice(m.tc, 1, piece);
+  b.at(m.fr).splice(m.fc, 1, null);
+  if (m.isEp) b.at(isWhite(piece) ? m.tr + 1 : m.tr - 1).splice(m.tc, 1, null);
+  if (m.castle === 'wK') { b.at(7).splice(5, 1, 'R'); b.at(7).splice(7, 1, null); }
+  if (m.castle === 'wQ') { b.at(7).splice(3, 1, 'R'); b.at(7).splice(0, 1, null); }
+  if (m.castle === 'bK') { b.at(0).splice(5, 1, 'r'); b.at(0).splice(7, 1, null); }
+  if (m.castle === 'bQ') { b.at(0).splice(3, 1, 'r'); b.at(0).splice(0, 1, null); }
+  if (piece === 'P' && m.tr === 0) b.at(m.tr).splice(m.tc, 1, promoPiece || m.promo || 'Q');
+  if (piece === 'p' && m.tr === 7) b.at(m.tr).splice(m.tc, 1, promoPiece || m.promo || 'q');
+  if (piece === 'K') { ns.castle.wK = false; ns.castle.wQ = false; }
+  if (piece === 'k') { ns.castle.bK = false; ns.castle.bQ = false; }
+  if ((m.fr === 7 && m.fc === 7) || (m.tr === 7 && m.tc === 7)) ns.castle.wK = false;
+  if ((m.fr === 7 && m.fc === 0) || (m.tr === 7 && m.tc === 0)) ns.castle.wQ = false;
+  if ((m.fr === 0 && m.fc === 7) || (m.tr === 0 && m.tc === 7)) ns.castle.bK = false;
+  if ((m.fr === 0 && m.fc === 0) || (m.tr === 0 && m.tc === 0)) ns.castle.bQ = false;
+  ns.ep = m.isDoublePawn ? { r: (m.fr + m.tr) / 2, c: m.fc } : null;
+  return { nextState: ns, captured: captured };
+}
+
+function getLegalMovesForSquare(s, r, c) {
+  const p = s.board.at(r).at(c);
+  if (!p) return [];
+  const color = isWhite(p) ? 'w' : 'b';
+  return getPseudoMoves(s, r, c).filter(m => !isKingInCheck(applyMoveToState(s, m).nextState.board, color));
+}
+
+function getAllLegalMoves(s, color) {
+  const all = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = s.board.at(r).at(c);
+      if (p && (color === 'w' ? isWhite(p) : isBlack(p))) {
+        for (const m of getLegalMovesForSquare(s, r, c)) {
+          const target = s.board.at(m.tr).at(m.tc);
+          m.orderScore = target ? pieceValues[target.toLowerCase()] : posTable.at(m.tr).at(m.tc);
+          all.push(m);
+        }
+      }
+    }
+  }
+  return all.sort((a, b) => b.orderScore - a.orderScore);
+}
+
+function updateEvalBar(playerCentipawns) {
+  const pawns = (playerCentipawns / 100).toFixed(1);
+  const clamped = Math.max(-800, Math.min(800, playerCentipawns));
+  const playerPercent = 50 + (clamped / 800) * 45;
+  document.getElementById('evalTopBar').style.height = (100 - playerPercent) + '%';
+  document.getElementById('evalTopBar').style.background = playerColor === 'w' ? '#333' : '#f3f4f6';
+  document.getElementById('evalBotBar').style.background = playerColor === 'w' ? '#f3f4f6' : '#333';
+  document.getElementById('evalTop').textContent = pawns < 0 ? Math.abs(pawns) : '';
+  document.getElementById('evalBot').textContent = pawns >= 0 ? '+' + pawns : '';
+  document.getElementById('evalBot').style.color = playerColor === 'w' ? '#111' : '#fff';
+}
+
+function toScreenRC(r, c) {
+  return (appMode === 'game' && playerColor === 'b') ? { sr: 7 - r, sc: 7 - c } : { sr: r, sc: c };
+}
+
+function drawArrows() {
+  arrowLayer.innerHTML = '';
+  if (!showArrows || appMode !== 'game' || turn !== playerColor || top3Moves.length === 0) return;
+  const colors = ['rgba(14, 165, 233, 0.85)', 'rgba(59, 130, 246, 0.55)', 'rgba(147, 197, 253, 0.42)'];
+
+  let defs = '<defs>';
+  colors.forEach((col, i) => {
+    defs += `<marker id="ah${i}" markerWidth="4" markerHeight="4" refX="2.5" refY="2" orient="auto"><polygon points="0 0, 4 2, 0 4" fill="${col}"/></marker>`;
+  });
+  defs += '</defs>';
+  let lines = '';
+
+  top3Moves.slice().reverse().forEach((item, revIdx) => {
+    const idx = top3Moves.length - 1 - revIdx;
+    const m = item.move;
+    const p1 = toScreenRC(m.fr, m.fc), p2 = toScreenRC(m.tr, m.tc);
+    const strokeW = idx === 0 ? 9 : (idx === 1 ? 6 : 4);
+    const x1 = p1.sc * 66 + 33, y1 = p1.sr * 66 + 33;
+    const x2 = p2.sc * 66 + 33, y2 = p2.sr * 66 + 33;
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len > 0) {
+      const ex = x2 - (dx / len) * 16, ey = y2 - (dy / len) * 16;
+      lines += `<line x1="${x1}" y1="${y1}" x2="${ex}" y2="${ey}" stroke="${colors.at(idx)}" stroke-width="${strokeW}" stroke-linecap="round" marker-end="url(#ah${idx})" />`;
+    }
+  });
+  arrowLayer.innerHTML = defs + lines;
+}
+function evaluateStateForWhite(s) {
+  const b = s.board;
+  let total = 0;
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      const p = b.at(r).at(c);
+      if (!p) continue;
+      const type = p.toLowerCase(), val = pieceValues[type];
+      let bonus = 0;
+      if (type !== 'k' && type !== 'r') bonus = posTable.at(r).at(c);
+      if (type === 'p') bonus += isWhite(p) ? (6 - r) * 8 : (r - 1) * 8;
+      if (type === 'k' && moveCount < 22) {
+        bonus = isWhite(p) ? (r === 7 && (c === 6 || c === 2) ? 45 : -15) : (r === 0 && (c === 6 || c === 2) ? 45 : -15);
+      }
+      total += isWhite(p) ? (val + bonus) : -(val + bonus);
+    }
+  }
+  return total;
+}
+
+function minimaxWhite(s, depth, alpha, beta, isWhiteTurn) {
+  const color = isWhiteTurn ? 'w' : 'b';
+  const moves = getAllLegalMoves(s, color);
+  if (moves.length === 0) {
+    if (isKingInCheck(s.board, color)) return isWhiteTurn ? (-100000 - depth * 100) : (100000 + depth * 100);
+    return 0;
+  }
+  if (depth === 0) return evaluateStateForWhite(s);
+
+  if (isWhiteTurn) {
+    let maxEval = -999999;
+    for (const m of moves) {
+      const ev = minimaxWhite(applyMoveToState(s, m).nextState, depth - 1, alpha, beta, false);
+      maxEval = Math.max(maxEval, ev); alpha = Math.max(alpha, ev);
+      if (beta <= alpha) break;
+    }
+    return maxEval;
+  } else {
+    let minEval = 999999;
+    for (const m of moves) {
+      const ev = minimaxWhite(applyMoveToState(s, m).nextState, depth - 1, alpha, beta, true);
+      minEval = Math.min(minEval, ev); beta = Math.min(beta, ev);
+      if (beta <= alpha) break;
+    }
+    return minEval;
+  }
+}
+
+function getPlayerAdvantageScore(s) {
+  const whiteScore = minimaxWhite(s, 2, -999999, 999999, turn === 'w');
+  return playerColor === 'w' ? whiteScore : -whiteScore;
+}
+
+function analyzeOpponentIntent(m, movedPiece, captured, openingInfo) {
+  if (openingInfo) return '<b>[' + openingInfo.name + ']</b> ' + openingInfo.desc;
+  if (m.castle) return '🏰 <b>캐슬링 실행!</b> 킹을 안전하게 피신시키고 룩을 중앙 공격에 연결합니다.';
+  if (m.isEp) return '⚡ <b>앙파상 포획!</b> 옆으로 지나간 당신의 폰을 즉시 제거했습니다.';
+  const type = movedPiece.toLowerCase(), toSq = toCoord(m.tr, m.tc), intents = [];
+  if (captured) intents.push('당신의 <b>' + pieceNames[captured.toLowerCase()] + '</b> 기물을 제거해 기물 우위를 점하려 합니다');
+  if (isKingInCheck(state.board, playerColor)) intents.push('⚔️ <b>체크(Check)!</b> 당신의 킹을 직접 위협합니다');
+  else {
+    const threatened = [];
+    for (const nt of getLegalMovesForSquare(state, m.tr, m.tc)) {
+      const t = state.board.at(nt.tr).at(nt.tc);
+      if (t && isMine(t) && !threatened.includes(pieceNames[t.toLowerCase()])) threatened.push(pieceNames[t.toLowerCase()]);
+    }
+    if (threatened.length >= 2) intents.push('🚨 <b>포크 위협!</b> 동시에 <b>' + threatened.join(', ') + '</b>을(를) 노립니다');
+    else if (threatened.length === 1) intents.push('다음 턴 당신의 <b>' + threatened.at(0) + '</b>을(를) 노리고 있습니다');
+  }
+  if (['e4', 'd4', 'e5', 'd5', 'c4', 'f4', 'c5', 'f5'].includes(toSq)) intents.push('핵심 중앙(' + toSq + ') 통제권을 장악하려 합니다');
+  if (intents.length === 0) intents.push('방어 약점을 보강하며 당신의 실수를 유도하는 수읽기 전개입니다');
+  return intents.join('. ') + '.';
+}
+
+function generateMoveReason(m) {
+  if (m.castle) return '🏰 <b>캐슬링 추천!</b> 킹을 안전하게 보호하고 룩을 중앙으로 연결하는 최고의 수비 겸 전개입니다.';
+  if (m.isEp) return '⚡ <b>앙파상 포획!</b> 특수 규칙을 활용해 상대 폰을 제거하고 공격로를 엽니다.';
+  const piece = state.board.at(m.fr).at(m.fc), target = state.board.at(m.tr).at(m.tc);
+  const type = piece.toLowerCase(), toSq = toCoord(m.tr, m.tc), reasons = [];
+  if (target) reasons.push('상대의 <b>' + pieceNames[target.toLowerCase()] + '</b> 기물을 포획해 기물 우위를 점합니다');
+  if (['e4', 'd4', 'e5', 'd5', 'c4', 'f4', 'c5', 'f5'].includes(toSq)) reasons.push('중앙(' + toSq + ') 통제력을 강화해 활동 반경을 넓힙니다');
+  const homeRow = playerColor === 'w' ? 7 : 0;
+  if ((type === 'n' || type === 'b') && m.fr === homeRow) reasons.push(pieceNames[type] + '을(를) 전선에 투입해 전개를 완성합니다');
+  if (isKingInCheck(state.board, playerColor)) reasons.push('체크 위협을 안전하게 해소합니다');
+  if (reasons.length === 0) reasons.push('상대 반격을 차단하고 다음 전술적 공격을 준비하는 견고한 수입니다');
+  return reasons.join('. ') + '.';
+}
+function analyzeTop3ForPlayer() {
+  if (turn !== playerColor || appMode !== 'game') return;
+  recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">후보수 수읽기 분석 중...</div>';
+
+  if (sfReady) {
+    const fen = boardToFEN(state, playerColor);
+    const multiMoves = {};
+    let currentScore = 0;
+    sfCallback = function(line) {
+      if (line.startsWith('info') && line.includes('multipv') && line.includes(' pv ')) {
+        const mpMatch = line.match(/multipv (\d+)/);
+        const pvMatch = line.match(/ pv ([a-h1-8qrbn]+)/);
+        const cpMatch = line.match(/score cp (-?\d+)/);
+        const mateMatch = line.match(/score mate (-?\d+)/);
+        if (mpMatch && pvMatch) {
+          const rank = parseInt(mpMatch.at(1), 10);
+          let sc = 0;
+          if (cpMatch) sc = parseInt(cpMatch.at(1), 10);
+          else if (mateMatch) sc = parseInt(mateMatch.at(1), 10) > 0 ? 9900 : -9900;
+          const mObj = uciToMoveObj(pvMatch.at(1), state, playerColor);
+          if (mObj) multiMoves[rank] = { move: mObj, score: sc };
+          if (rank === 1) currentScore = sc;
+        }
+      } else if (line.startsWith('bestmove')) {
+        sfCallback = null;
+        top3Moves = [multiMoves, multiMoves, multiMoves].filter(Boolean);
+        if (top3Moves.length === 0) { runLocalTop3(); return; }
+        prevPlayerEval = currentScore;
+        updateEvalBar(prevPlayerEval);
+        renderTop3List();
+      }
+    };
+    sfWorker.postMessage('setoption name MultiPV value 3');
+    sfWorker.postMessage('setoption name Skill Level value 20');
+    sfWorker.postMessage('position fen ' + fen);
+    sfWorker.postMessage('go depth 11');
+  } else {
+    setTimeout(runLocalTop3, 40);
+  }
+}
+
+function runLocalTop3() {
+  const moves = getAllLegalMoves(state, playerColor);
+  const scored = [];
+  const nextIsWhite = playerColor === 'b';
+  for (const m of moves) {
+    const ns = applyMoveToState(state, m).nextState;
+    const whiteSc = minimaxWhite(ns, 3, -999999, 999999, nextIsWhite);
+    scored.push({ move: m, score: playerColor === 'w' ? whiteSc : -whiteSc });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  top3Moves = scored.slice(0, 3);
+  if (top3Moves.length > 0) {
+    prevPlayerEval = top3Moves.at(0).score;
+    updateEvalBar(prevPlayerEval);
+  }
+  renderTop3List();
+}
+
+function renderTop3List() {
+  drawArrows();
+  let html = '';
+  top3Moves.forEach((item, idx) => {
+    const m = item.move, pName = pieceNames[state.board.at(m.fr).at(m.fc).toLowerCase()];
+    const label = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pName + ' (' + toCoord(m.fr, m.fc) + ' → ' + toCoord(m.tr, m.tc) + ')';
+    const evalNum = (item.score / 100).toFixed(1), evalText = evalNum > 0 ? '+' + evalNum : evalNum;
+    html += `<div class="rec-item" onclick="highlightRec(${idx})"><div class="rec-header"><span class="badge-${idx + 1}">${idx + 1}순위: ${label}</span><span style="font-size:12px; color:#aaa;">형세 ${evalText}</span></div><div class="rec-reason">${generateMoveReason(m)}</div></div>`;
+  });
+  recListEl.innerHTML = html;
+}
+
+function switchMode(mode) {
+  appMode = mode;
+  document.getElementById('tabGame').classList.toggle('active', mode === 'game');
+  document.getElementById('tabPuzzle').classList.toggle('active', mode === 'puzzle');
+  document.getElementById('tabOpening').classList.toggle('active', mode === 'opening');
+
+  document.getElementById('recBox').style.display = mode === 'game' ? 'block' : 'none';
+  document.getElementById('gameControls').style.display = mode === 'game' ? 'flex' : 'none';
+  document.getElementById('puzzleControls').style.display = mode === 'puzzle' ? 'flex' : 'none';
+  document.getElementById('puzzleFilterBar').style.display = mode === 'puzzle' ? 'block' : 'none';
+  document.getElementById('openingControls').style.display = mode === 'opening' ? 'flex' : 'none';
+  document.getElementById('openingFilterBar').style.display = mode === 'opening' ? 'block' : 'none';
+  arrowLayer.innerHTML = '';
+
+  if (mode === 'game') {
+    document.getElementById('coachTitle').textContent = '🎓 코치 & 상대 의도 분석';
+    resetGame();
+  } else if (mode === 'puzzle') {
+    document.getElementById('coachTitle').textContent = '🧩 레이팅별 전술 퍼즐 미션';
+    changePuzzleRating();
+  } else {
+    document.getElementById('coachTitle').textContent = '📖 오프닝 수순 & 전략 해설';
+    loadOpening();
+  }
+}
+
+function changePlayerSide() {
+  playerColor = document.getElementById('sideSelect').value;
+  if (appMode === 'game') resetGame();
+}
+
+function changePuzzleRating() {
+  const sel = document.getElementById('puzzleRatingSelect').value;
+  filteredPuzzles = sel === 'all' ? puzzles : puzzles.filter(p => p.rating === parseInt(sel, 10));
+  puzzleIdx = 0; loadPuzzle(puzzleIdx);
+}
+function loadPuzzle(idx) {
+  const pz = filteredPuzzles.at(idx % filteredPuzzles.length);
+  puzzleStep = 0;
+  const expanded = pz.rows.map(r => {
+    let out = [];
+    for (const ch of r) {
+      if (!isNaN(ch)) for (let k = 0; k < parseInt(ch, 10); k++) out.push(null);
+      else out.push(ch);
+    }
+    return out;
+  });
+  state = { board: expanded, castle: { wK: false, wQ: false, bK: false, bQ: false }, ep: null };
+  turn = 'w'; selected = null; validMoves = []; lastMove = null;
+  renderBoard(); updateEvalBar(350);
+  statusEl.textContent = pz.title;
+  coachEl.innerHTML = `<b>${pz.title}</b> (${(idx % filteredPuzzles.length) + 1}/${filteredPuzzles.length}번)<br><br>${pz.desc}<br><br><span style="color:#60a5fa;">백(White)의 차례입니다. 최선의 공격 수를 찾아보세요!</span>`;
+}
+
+function showPuzzleHint() {
+  const pz = filteredPuzzles.at(puzzleIdx % filteredPuzzles.length);
+  const targetMove = pz.line.at(puzzleStep);
+  if (!targetMove) return;
+  selected = { r: targetMove.fr, c: targetMove.fc };
+  validMoves = [{ tr: targetMove.tr, tc: targetMove.tc }];
+  renderBoard();
+  coachEl.innerHTML += '<br><br>💡 <b>힌트:</b> 표시된 기물을 목표 칸으로 이동해 보세요!';
+}
+function nextPuzzle() { puzzleIdx++; loadPuzzle(puzzleIdx); }
+
+function loadOpening() {
+  const idx = parseInt(document.getElementById('openingSelect').value, 10);
+  const op = openingsData.at(idx);
+  openingStep = 0;
+  initBoard(); renderBoard();
+  statusEl.textContent = op.name;
+  coachEl.innerHTML = `<b>📖 ${op.name}</b><br><span style="color:#aaa; font-size:12px;">${op.summary}</span><br><br>👉 <b>목표:</b> ${op.steps.at(0).tip}`;
+}
+function showOpeningHint() {
+  const idx = parseInt(document.getElementById('openingSelect').value, 10);
+  const target = openingsData.at(idx).steps.at(openingStep);
+  if (!target) return;
+  selected = { r: target.m.fr, c: target.m.fc };
+  validMoves = [{ tr: target.m.tr, tc: target.m.tc, castle: target.m.castle }];
+  renderBoard();
+}
+
+function highlightRec(idx) {
+  const item = top3Moves.at(idx);
+  if (!item) return;
+  selected = { r: item.move.fr, c: item.move.fc };
+  validMoves = [item.move];
+  renderBoard();
+}
+
+function renderBoard() {
+  boardEl.innerHTML = '';
+  const wCheck = isKingInCheck(state.board, 'w'), bCheck = isKingInCheck(state.board, 'b');
+  const flip = appMode === 'game' && playerColor === 'b';
+
+  for (let sr = 0; sr < 8; sr++) {
+    for (let sc = 0; sc < 8; sc++) {
+      const r = flip ? 7 - sr : sr;
+      const c = flip ? 7 - sc : sc;
+      const sq = document.createElement('div');
+      sq.className = 'square ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
+      if (selected && selected.r === r && selected.c === c) sq.classList.add('selected');
+      if (lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c))) sq.classList.add('last-move');
+      const piece = state.board.at(r).at(c);
+      if ((piece === 'K' && wCheck) || (piece === 'k' && bCheck)) sq.classList.add('in-check');
+      const moveHint = validMoves.find(m => m.tr === r && m.tc === c);
+      if (moveHint) sq.classList.add((piece || moveHint.isEp) ? 'capture-hint' : 'hint');
+      if (piece) sq.textContent = pieceIcons[piece];
+
+      if (sc === 0) {
+        const rankSpan = document.createElement('span');
+        rankSpan.className = 'coord-rank';
+        rankSpan.textContent = 8 - r;
+        sq.appendChild(rankSpan);
+      }
+      if (sr === 7) {
+        const fileSpan = document.createElement('span');
+        fileSpan.className = 'coord-file';
+        fileSpan.textContent = String.fromCharCode(97 + c);
+        sq.appendChild(fileSpan);
+      }
+      sq.onclick = () => onSquareClick(r, c);
+      boardEl.appendChild(sq);
+    }
+  }
+}
+
+function onSquareClick(r, c) {
+  const activeColor = appMode === 'game' ? playerColor : 'w';
+  if (turn !== activeColor || pendingPromotion) return;
+
+  const move = validMoves.find(m => m.tr === r && m.tc === c);
+  if (move) {
+    if (appMode === 'puzzle') { handlePuzzleMove(move); return; }
+    if (appMode === 'opening') { handleOpeningMove(move); return; }
+    const piece = state.board.at(move.fr).at(move.fc);
+    if ((piece === 'P' && move.tr === 0) || (piece === 'p' && move.tr === 7)) {
+      pendingPromotion = move;
+      const icons = playerColor === 'w' ? [['Q','♕'],['R','♖'],['B','♗'],['N','♘']] : [['q','♛'],['r','♜'],['b','♝'],['n','♞']];
+      document.getElementById('promoChoices').innerHTML = icons.map(it => `<div class="promo-piece" onclick="finishPromotion('${it.at(0)}')">${it.at(1)}</div>`).join('');
+      promoOverlay.style.display = 'flex';
+      return;
+    }
+    executePlayerMove(move, null);
+    return;
+  }
+  const piece = state.board.at(r).at(c);
+  const canSelect = appMode === 'game' ? isMine(piece) : isWhite(piece);
+  if (piece && canSelect) { selected = { r, c }; validMoves = getLegalMovesForSquare(state, r, c); }
+  else { selected = null; validMoves = []; }
+  renderBoard();
+}
+function handlePuzzleMove(move) {
+  const pz = filteredPuzzles.at(puzzleIdx % filteredPuzzles.length);
+  const expected = pz.line.at(puzzleStep);
+  const res = applyMoveToState(state, move);
+  const isInstantMate = getAllLegalMoves(res.nextState, 'b').length === 0 && isKingInCheck(res.nextState.board, 'b');
+
+  if ((move.fr === expected.fr && move.fc === expected.fc && move.tr === expected.tr && move.tc === expected.tc) || isInstantMate) {
+    state = res.nextState; lastMove = move; selected = null; validMoves = [];
+    puzzleStep++; renderBoard();
+
+    if (puzzleStep >= pz.line.length || isInstantMate) {
+      statusEl.textContent = '🎉 퍼즐 해결 완료!';
+      coachEl.innerHTML = '🎉 <b>완벽합니다!</b> 연속 콤비네이션 수순을 모두 정확히 찾아냈습니다. <b>[⏭ 다음 퍼즐]</b>을 눌러 도전하세요!';
+      turn = 'end'; return;
+    }
+    playSound('check');
+    coachEl.innerHTML = '✅ <b>정확한 수입니다!</b> 상대가 최선의 방어로 응수합니다. 끝까지 마무리하세요!';
+    turn = 'b';
+    setTimeout(() => {
+      const reply = pz.line.at(puzzleStep);
+      state = applyMoveToState(state, reply).nextState;
+      lastMove = reply; puzzleStep++; playSound('move');
+      renderBoard(); turn = 'w';
+    }, 450);
+  } else {
+    playSound('blunder');
+    selected = null; validMoves = []; renderBoard();
+    coachEl.innerHTML = '❌ <b>오답입니다!</b> 그 수로는 상대가 빠져나갈 수 있습니다. 다시 수읽기해 보세요!';
+  }
+}
+
+function handleOpeningMove(move) {
+  const idx = parseInt(document.getElementById('openingSelect').value, 10);
+  const op = openingsData.at(idx), expected = op.steps.at(openingStep);
+  if (move.fr === expected.m.fr && move.fc === expected.m.fc && move.tr === expected.m.tr && move.tc === expected.m.tc) {
+    state = applyMoveToState(state, move).nextState;
+    lastMove = move; selected = null; validMoves = [];
+    playSound(move.castle ? 'castle' : 'move');
+    openingStep++; renderBoard();
+    if (openingStep >= op.steps.length) {
+      statusEl.textContent = '🎉 오프닝 정석 마스터 완료!';
+      coachEl.innerHTML = `🎉 <b>완벽합니다!</b> <b>${op.name}</b>의 핵심 수순을 모두 익혔습니다.`;
+      turn = 'end'; return;
+    }
+    const blackStep = op.steps.at(openingStep);
+    turn = 'b';
+    setTimeout(() => {
+      state = applyMoveToState(state, blackStep.m).nextState;
+      lastMove = blackStep.m; playSound('move');
+      openingStep++; renderBoard();
+      if (openingStep >= op.steps.length) { statusEl.textContent = '🎉 오프닝 정석 마스터 완료!'; turn = 'end'; }
+      else { turn = 'w'; coachEl.innerHTML = `✅ <b>정석입니다!</b><br><span style="color:#f87171;">• ${blackStep.tip}</span><br><br>👉 <b>다음 목표:</b> ${op.steps.at(openingStep).tip}`; }
+    }, 450);
+  } else {
+    playSound('blunder'); selected = null; validMoves = []; renderBoard();
+    coachEl.innerHTML = `⚠️ <b>정석 수순이 아닙니다!</b><br><br>👉 <b>힌트:</b> ${expected.tip}`;
+  }
+}
+
+function finishPromotion(chosenPiece) {
+  promoOverlay.style.display = 'none';
+  if (pendingPromotion) { const m = pendingPromotion; pendingPromotion = null; executePlayerMove(m, chosenPiece); }
+}
+
+function executePlayerMove(m, promoPiece) {
+  history.push(cloneState(state));
+  arrowLayer.innerHTML = '';
+  const piece = state.board.at(m.fr).at(m.fc);
+  const pickedRank = top3Moves.findIndex(item => item.move.fr === m.fr && item.move.fc === m.fc && item.move.tr === m.tr && item.move.tc === m.tc);
+  const toSq = toCoord(m.tr, m.tc);
+  const aiColor = playerColor === 'w' ? 'b' : 'w';
+
+  lastPlayerMoveNotation = (piece.toLowerCase() === 'p' ? '' : piece.toUpperCase()) + toSq;
+  const res = applyMoveToState(state, m, promoPiece);
+  state = res.nextState; lastMove = m; selected = null; validMoves = []; moveCount++;
+  renderBoard();
+
+  const afterScore = getPlayerAdvantageScore(state);
+  updateEvalBar(afterScore);
+  const scoreDrop = prevPlayerEval - afterScore;
+
+  const aiLegal = getAllLegalMoves(state, aiColor), aiInCheck = isKingInCheck(state.board, aiColor);
+  if (aiLegal.length === 0) {
+    statusEl.textContent = aiInCheck ? '🎉 체크메이트 승리!' : '🤝 스테일메이트 무승부!';
+    coachEl.innerHTML = aiInCheck ? '완벽한 체크메이트입니다! 축하합니다!' : '스테일메이트 무승부입니다.';
+    recListEl.innerHTML = '게임 종료'; turn = 'end'; return;
+  }
+
+  let blunderHtml = '';
+  if (scoreDrop >= 160 && pickedRank === -1) {
+    playSound('blunder');
+    blunderHtml = `<div class="blunder-alert">🚨 <b>블런더(치명적 실수) 경고!</b><br>방금 수로 형세가 약 <b>${(scoreDrop / 100).toFixed(1)}점</b> 급락했습니다. <b>[↩ 무르기]</b>로 돌아가 파란 화살표를 확인해 보세요!</div>`;
+  } else {
+    if (aiInCheck) playSound('check');
+    else if (m.castle) playSound('castle');
+    else if (res.captured) playSound('capture');
+    else playSound('move');
+  }
+
+  const moveText = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pieceNames[piece.toLowerCase()] + ' → ' + toSq;
+  let fb = blunderHtml + '<b>내 선택: ' + moveText + '</b> ';
+  if (pickedRank === 0) fb += '<span style="color:#4ade80;">(🌟 1순위 최선의 수!)</span>';
+  else if (pickedRank === 1 || pickedRank === 2) fb += '<span style="color:#60a5fa;">(👍 ' + (pickedRank + 1) + '순위 우수 수)</span>';
+  lastPlayerFeedback = fb; coachEl.innerHTML = fb;
+
+  turn = aiColor;
+  statusEl.textContent = 'AI가 수읽기 중...';
+  recListEl.innerHTML = '<div style="color:#888; font-size:13px;">AI가 응수할 때까지 대기 중...</div>';
+  setTimeout(makeAIMove, 120);
+}
+
+function makeAIMove() {
+  const aiColor = playerColor === 'w' ? 'b' : 'w';
+  const moves = getAllLegalMoves(state, aiColor);
+  if (moves.length === 0) return;
+
+  if (moveCount === 0 && aiColor === 'w') {
+    const picked = openingBookWhite.at(Math.floor(Math.random() * openingBookWhite.length));
+    const found = moves.find(m => m.fr === picked.fr && m.fc === picked.fc && m.tr === picked.tr && m.tc === picked.tc);
+    if (found) { finishAIMove(found, picked); return; }
+  }
+  if (moveCount === 1 && aiColor === 'b' && openingBookBlack[lastPlayerMoveNotation]) {
+    const candidates = openingBookBlack[lastPlayerMoveNotation];
+    const picked = candidates.at(Math.floor(Math.random() * candidates.length));
+    const found = moves.find(m => m.fr === picked.fr && m.fc === picked.fc && m.tr === picked.tr && m.tc === picked.tc);
+    if (found) { finishAIMove(found, picked); return; }
+  }
+
+  const rating = parseInt(document.getElementById('difficulty').value, 10);
+  if (sfReady) {
+    const skillMap = { 1200: 3, 1600: 8, 2000: 14, 2600: 20 };
+    const depthMap = { 1200: 5, 1600: 8, 2000: 11, 2600: 15 };
+    sfCallback = function(line) {
+      if (line.startsWith('bestmove')) {
+        sfCallback = null;
+        const uci = line.split(' ').at(1);
+        const mObj = uciToMoveObj(uci, state, aiColor) || moves.at(0);
+        finishAIMove(mObj, null);
+      }
+    };
+    sfWorker.postMessage('setoption name MultiPV value 1');
+    sfWorker.postMessage('setoption name Skill Level value ' + (skillMap[rating] || 14));
+    sfWorker.postMessage('position fen ' + boardToFEN(state, aiColor));
+    sfWorker.postMessage('go depth ' + (depthMap[rating] || 11));
+  } else {
+    const depth = rating >= 2000 ? 4 : 3;
+    const evaluated = [];
+    for (const m of moves) {
+      const ns = applyMoveToState(state, m).nextState;
+      const whiteSc = minimaxWhite(ns, depth - 1, -999999, 999999, aiColor === 'b');
+      evaluated.push({ move: m, score: aiColor === 'w' ? whiteSc : -whiteSc });
+    }
+    evaluated.sort((a, b) => b.score - a.score);
+    const topScore = evaluated.at(0).score;
+    const diversePool = evaluated.filter(item => topScore - item.score <= 35).slice(0, 3);
+    finishAIMove(diversePool.at(Math.floor(Math.random() * diversePool.length)).move, null);
+  }
+}
+
+function finishAIMove(bestMove, openingInfo) {
+  const movedPiece = state.board.at(bestMove.fr).at(bestMove.fc);
+  const res = applyMoveToState(state, bestMove);
+  state = res.nextState; lastMove = bestMove; moveCount++;
+  renderBoard();
+
+  const playerLegal = getAllLegalMoves(state, playerColor), playerInCheck = isKingInCheck(state.board, playerColor);
+  if (playerLegal.length === 0) {
+    statusEl.textContent = playerInCheck ? '패배 (체크메이트)' : '🤝 스테일메이트 무승부!';
+    coachEl.innerHTML = playerInCheck ? '체크메이트를 당했습니다! <b>[↩ 무르기]</b>로 돌아가 수비해 보세요.' : '스테일메이트 무승부입니다.';
+    turn = 'end'; return;
+  }
+
+  if (playerInCheck) playSound('check');
+  else if (bestMove.castle) playSound('castle');
+  else if (res.captured) playSound('capture');
+  else playSound('move');
+
+  const aiIntentText = analyzeOpponentIntent(bestMove, movedPiece, res.captured, openingInfo);
+  const aiMoveLabel = bestMove.castle ? (bestMove.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pieceNames[movedPiece.toLowerCase()] + ' (' + toCoord(bestMove.fr, bestMove.fc) + ' → ' + toCoord(bestMove.tr, bestMove.tc) + ')';
+
+  coachEl.innerHTML = `<div class="ai-intent"><div style="color:#f87171; font-weight:bold; margin-bottom:3px;">🤖 AI의 수: ${aiMoveLabel}</div><div>${aiIntentText}</div></div><div>${lastPlayerFeedback}</div>`;
+
+  turn = playerColor;
+  statusEl.textContent = playerInCheck ? '⚠️ 체크! 킹을 보호하세요!' : '당신의 차례입니다.';
+  analyzeTop3ForPlayer();
+}
+
+function undoMove() {
+  if (history.length > 0 && !pendingPromotion && appMode === 'game') {
+    state = history.pop();
+    turn = playerColor; selected = null; validMoves = []; lastMove = null;
+    renderBoard(); statusEl.textContent = '당신의 차례입니다.';
+    coachEl.innerHTML = '한 수를 물렸습니다. 파란 화살표와 추천 후보수를 참고해 다시 두어보세요!';
+    analyzeTop3ForPlayer();
+  }
+}
+
+function resetGame() {
+  promoOverlay.style.display = 'none';
+  initBoard();
+  renderBoard();
+  if (playerColor === 'w') {
+    statusEl.textContent = '당신(백)의 차례입니다.';
+    coachEl.innerHTML = '새 게임이 시작되었습니다! 평가 막대와 블런더 경고를 보며 2000점에 도전하세요.';
+    analyzeTop3ForPlayer();
+  } else {
+    statusEl.textContent = 'AI(백)가 첫 수를 구상 중...';
+    coachEl.innerHTML = '흑(Black) 진영으로 시작합니다! 백의 첫 수에 맞춰 방어 오프닝을 펼쳐보세요.';
+    recListEl.innerHTML = '<div style="color:#888; font-size:13px;">백의 첫 수를 기다리는 중...</div>';
+    setTimeout(makeAIMove, 250);
+  }
+}
+
+initStockfish();
+initBoard();
+renderBoard();
+analyzeTop3ForPlayer();
+</script>
+</body>
+</html>
