@@ -889,7 +889,7 @@ function analyzeTop3ForPlayer() {
     sfWorker.postMessage('setoption name MultiPV value 3');
     sfWorker.postMessage('setoption name Skill Level value 20');
     sfWorker.postMessage('position fen ' + fen);
-    sfWorker.postMessage('go movetime 600');
+    sfWorker.postMessage('depth 11');
   } else {
     setTimeout(runLocalTop3, 40);
   }
