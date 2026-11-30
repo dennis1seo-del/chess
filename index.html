@@ -228,6 +228,7 @@ function uciToMoveObj(uci, s, color) {
   if (found && promo) found.promo = color === 'w' ? promo.toUpperCase() : promo.toLowerCase();
   return found || null;
 }
+  
 let soundEnabled = true, showArrows = true, audioCtx = null;
 function toggleSound() {
   soundEnabled = !soundEnabled;
