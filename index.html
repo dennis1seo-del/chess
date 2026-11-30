@@ -853,6 +853,7 @@ function analyzeTop3ForPlayer() {
     const multiMoves = {};
     let currentScore = 0;
     sfCallback = function(line) {
+      if (turn !== playerColor || appMode !== 'game') return;
       if (line.startsWith('info') && line.includes('multipv') && line.includes(' pv ')) {
         const mpMatch = line.match(/multipv (\d+)/);
         const pvMatch = line.match(/ pv ([a-h1-8qrbn]+)/);
@@ -869,13 +870,14 @@ function analyzeTop3ForPlayer() {
         }
       } else if (line.startsWith('bestmove')) {
         sfCallback = null;
-        top3Moves = [multiMoves, multiMoves, multiMoves].filter(Boolean);
+        top3Moves = [multiMoves[1], multiMoves[2], multiMoves[3]].filter(item => item && item.move);
         if (top3Moves.length === 0) { runLocalTop3(); return; }
         prevPlayerEval = currentScore;
         updateEvalBar(prevPlayerEval);
         renderTop3List();
       }
     };
+    sfWorker.postMessage('stop');
     sfWorker.postMessage('setoption name MultiPV value 3');
     sfWorker.postMessage('setoption name Skill Level value 20');
     sfWorker.postMessage('position fen ' + fen);
@@ -907,7 +909,11 @@ function renderTop3List() {
   drawArrows();
   let html = '';
   top3Moves.forEach((item, idx) => {
-    const m = item.move, pName = pieceNames[state.board.at(m.fr).at(m.fc).toLowerCase()];
+    if (!item || !item.move) return;
+    const m = item.move;
+    const piece = state.board.at(m.fr).at(m.fc);
+    if (!piece) return;
+    const pName = pieceNames[piece.toLowerCase()];
     const label = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pName + ' (' + toCoord(m.fr, m.fc) + ' → ' + toCoord(m.tr, m.tc) + ')';
     const evalNum = (item.score / 100).toFixed(1), evalText = evalNum > 0 ? '+' + evalNum : evalNum;
     html += `<div class="rec-item" onclick="highlightRec(${idx})"><div class="rec-header"><span class="badge-${idx + 1}">${idx + 1}순위: ${label}</span><span style="font-size:12px; color:#aaa;">형세 ${evalText}</span></div><div class="rec-reason">${generateMoveReason(m)}</div></div>`;
@@ -915,298 +921,6 @@ function renderTop3List() {
   recListEl.innerHTML = html;
 }
 
-function switchMode(mode) {
-  appMode = mode;
-  document.getElementById('tabGame').classList.toggle('active', mode === 'game');
-  document.getElementById('tabPuzzle').classList.toggle('active', mode === 'puzzle');
-  document.getElementById('tabOpening').classList.toggle('active', mode === 'opening');
-
-  document.getElementById('recBox').style.display = mode === 'game' ? 'block' : 'none';
-  document.getElementById('gameControls').style.display = mode === 'game' ? 'flex' : 'none';
-  document.getElementById('puzzleControls').style.display = mode === 'puzzle' ? 'flex' : 'none';
-  document.getElementById('puzzleFilterBar').style.display = mode === 'puzzle' ? 'block' : 'none';
-  document.getElementById('openingControls').style.display = mode === 'opening' ? 'flex' : 'none';
-  document.getElementById('openingFilterBar').style.display = mode === 'opening' ? 'block' : 'none';
-  arrowLayer.innerHTML = '';
-
-  if (mode === 'game') {
-    document.getElementById('coachTitle').textContent = '🎓 코치 & 상대 의도 분석';
-    resetGame();
-  } else if (mode === 'puzzle') {
-    document.getElementById('coachTitle').textContent = '🧩 레이팅별 전술 퍼즐 미션';
-    changePuzzleRating();
-  } else {
-    document.getElementById('coachTitle').textContent = '📖 오프닝 수순 & 전략 해설';
-    loadOpening();
-  }
-}
-
-function changePlayerSide() {
-  playerColor = document.getElementById('sideSelect').value;
-  if (appMode === 'game') resetGame();
-}
-
-function changePuzzleRating() {
-  const sel = document.getElementById('puzzleRatingSelect').value;
-  filteredPuzzles = sel === 'all' ? puzzles : puzzles.filter(p => p.rating === parseInt(sel, 10));
-  puzzleIdx = 0; loadPuzzle(puzzleIdx);
-}
-function loadPuzzle(idx) {
-  const pz = filteredPuzzles.at(idx % filteredPuzzles.length);
-  puzzleStep = 0;
-  const expanded = pz.rows.map(r => {
-    let out = [];
-    for (const ch of r) {
-      if (!isNaN(ch)) for (let k = 0; k < parseInt(ch, 10); k++) out.push(null);
-      else out.push(ch);
-    }
-    return out;
-  });
-  state = { board: expanded, castle: { wK: false, wQ: false, bK: false, bQ: false }, ep: null };
-  turn = 'w'; selected = null; validMoves = []; lastMove = null;
-  renderBoard(); updateEvalBar(350);
-  statusEl.textContent = pz.title;
-  coachEl.innerHTML = `<b>${pz.title}</b> (${(idx % filteredPuzzles.length) + 1}/${filteredPuzzles.length}번)<br><br>${pz.desc}<br><br><span style="color:#60a5fa;">백(White)의 차례입니다. 최선의 공격 수를 찾아보세요!</span>`;
-}
-
-function showPuzzleHint() {
-  const pz = filteredPuzzles.at(puzzleIdx % filteredPuzzles.length);
-  const targetMove = pz.line.at(puzzleStep);
-  if (!targetMove) return;
-  selected = { r: targetMove.fr, c: targetMove.fc };
-  validMoves = [{ tr: targetMove.tr, tc: targetMove.tc }];
-  renderBoard();
-  coachEl.innerHTML += '<br><br>💡 <b>힌트:</b> 표시된 기물을 목표 칸으로 이동해 보세요!';
-}
-function nextPuzzle() { puzzleIdx++; loadPuzzle(puzzleIdx); }
-
-function loadOpening() {
-  const idx = parseInt(document.getElementById('openingSelect').value, 10);
-  const op = openingsData.at(idx);
-  openingStep = 0;
-  initBoard(); renderBoard();
-  statusEl.textContent = op.name;
-  coachEl.innerHTML = `<b>📖 ${op.name}</b><br><span style="color:#aaa; font-size:12px;">${op.summary}</span><br><br>👉 <b>목표:</b> ${op.steps.at(0).tip}`;
-}
-function showOpeningHint() {
-  const idx = parseInt(document.getElementById('openingSelect').value, 10);
-  const target = openingsData.at(idx).steps.at(openingStep);
-  if (!target) return;
-  selected = { r: target.m.fr, c: target.m.fc };
-  validMoves = [{ tr: target.m.tr, tc: target.m.tc, castle: target.m.castle }];
-  renderBoard();
-}
-
-function highlightRec(idx) {
-  const item = top3Moves.at(idx);
-  if (!item) return;
-  selected = { r: item.move.fr, c: item.move.fc };
-  validMoves = [item.move];
-  renderBoard();
-}
-
-function renderBoard() {
-  boardEl.innerHTML = '';
-  const wCheck = isKingInCheck(state.board, 'w'), bCheck = isKingInCheck(state.board, 'b');
-  const flip = appMode === 'game' && playerColor === 'b';
-
-  for (let sr = 0; sr < 8; sr++) {
-    for (let sc = 0; sc < 8; sc++) {
-      const r = flip ? 7 - sr : sr;
-      const c = flip ? 7 - sc : sc;
-      const sq = document.createElement('div');
-      sq.className = 'square ' + ((r + c) % 2 === 0 ? 'light' : 'dark');
-      if (selected && selected.r === r && selected.c === c) sq.classList.add('selected');
-      if (lastMove && ((lastMove.fr === r && lastMove.fc === c) || (lastMove.tr === r && lastMove.tc === c))) sq.classList.add('last-move');
-      const piece = state.board.at(r).at(c);
-      if ((piece === 'K' && wCheck) || (piece === 'k' && bCheck)) sq.classList.add('in-check');
-      const moveHint = validMoves.find(m => m.tr === r && m.tc === c);
-      if (moveHint) sq.classList.add((piece || moveHint.isEp) ? 'capture-hint' : 'hint');
-      if (piece) sq.textContent = pieceIcons[piece];
-
-      if (sc === 0) {
-        const rankSpan = document.createElement('span');
-        rankSpan.className = 'coord-rank';
-        rankSpan.textContent = 8 - r;
-        sq.appendChild(rankSpan);
-      }
-      if (sr === 7) {
-        const fileSpan = document.createElement('span');
-        fileSpan.className = 'coord-file';
-        fileSpan.textContent = String.fromCharCode(97 + c);
-        sq.appendChild(fileSpan);
-      }
-      sq.onclick = () => onSquareClick(r, c);
-      boardEl.appendChild(sq);
-    }
-  }
-}
-
-function onSquareClick(r, c) {
-  const activeColor = appMode === 'game' ? playerColor : 'w';
-  if (turn !== activeColor || pendingPromotion) return;
-
-  const move = validMoves.find(m => m.tr === r && m.tc === c);
-  if (move) {
-    if (appMode === 'puzzle') { handlePuzzleMove(move); return; }
-    if (appMode === 'opening') { handleOpeningMove(move); return; }
-    const piece = state.board.at(move.fr).at(move.fc);
-    if ((piece === 'P' && move.tr === 0) || (piece === 'p' && move.tr === 7)) {
-      pendingPromotion = move;
-      const icons = playerColor === 'w' ? [['Q','♕'],['R','♖'],['B','♗'],['N','♘']] : [['q','♛'],['r','♜'],['b','♝'],['n','♞']];
-      document.getElementById('promoChoices').innerHTML = icons.map(it => `<div class="promo-piece" onclick="finishPromotion('${it.at(0)}')">${it.at(1)}</div>`).join('');
-      promoOverlay.style.display = 'flex';
-      return;
-    }
-    executePlayerMove(move, null);
-    return;
-  }
-  const piece = state.board.at(r).at(c);
-  const canSelect = appMode === 'game' ? isMine(piece) : isWhite(piece);
-  if (piece && canSelect) { selected = { r, c }; validMoves = getLegalMovesForSquare(state, r, c); }
-  else { selected = null; validMoves = []; }
-  renderBoard();
-}
-function handlePuzzleMove(move) {
-  const pz = filteredPuzzles.at(puzzleIdx % filteredPuzzles.length);
-  const expected = pz.line.at(puzzleStep);
-  const res = applyMoveToState(state, move);
-  const isInstantMate = getAllLegalMoves(res.nextState, 'b').length === 0 && isKingInCheck(res.nextState.board, 'b');
-
-  if ((move.fr === expected.fr && move.fc === expected.fc && move.tr === expected.tr && move.tc === expected.tc) || isInstantMate) {
-    state = res.nextState; lastMove = move; selected = null; validMoves = [];
-    puzzleStep++; renderBoard();
-
-    if (puzzleStep >= pz.line.length || isInstantMate) {
-      statusEl.textContent = '🎉 퍼즐 해결 완료!';
-      coachEl.innerHTML = '🎉 <b>완벽합니다!</b> 연속 콤비네이션 수순을 모두 정확히 찾아냈습니다. <b>[⏭ 다음 퍼즐]</b>을 눌러 도전하세요!';
-      turn = 'end'; return;
-    }
-    playSound('check');
-    coachEl.innerHTML = '✅ <b>정확한 수입니다!</b> 상대가 최선의 방어로 응수합니다. 끝까지 마무리하세요!';
-    turn = 'b';
-    setTimeout(() => {
-      const reply = pz.line.at(puzzleStep);
-      state = applyMoveToState(state, reply).nextState;
-      lastMove = reply; puzzleStep++; playSound('move');
-      renderBoard(); turn = 'w';
-    }, 450);
-  } else {
-    playSound('blunder');
-    selected = null; validMoves = []; renderBoard();
-    coachEl.innerHTML = '❌ <b>오답입니다!</b> 그 수로는 상대가 빠져나갈 수 있습니다. 다시 수읽기해 보세요!';
-  }
-}
-
-function handleOpeningMove(move) {
-  const idx = parseInt(document.getElementById('openingSelect').value, 10);
-  const op = openingsData.at(idx), expected = op.steps.at(openingStep);
-  if (move.fr === expected.m.fr && move.fc === expected.m.fc && move.tr === expected.m.tr && move.tc === expected.m.tc) {
-    state = applyMoveToState(state, move).nextState;
-    lastMove = move; selected = null; validMoves = [];
-    playSound(move.castle ? 'castle' : 'move');
-    openingStep++; renderBoard();
-    if (openingStep >= op.steps.length) {
-      statusEl.textContent = '🎉 오프닝 정석 마스터 완료!';
-      coachEl.innerHTML = `🎉 <b>완벽합니다!</b> <b>${op.name}</b>의 핵심 수순을 모두 익혔습니다.`;
-      turn = 'end'; return;
-    }
-    const blackStep = op.steps.at(openingStep);
-    turn = 'b';
-    setTimeout(() => {
-      state = applyMoveToState(state, blackStep.m).nextState;
-      lastMove = blackStep.m; playSound('move');
-      openingStep++; renderBoard();
-      if (openingStep >= op.steps.length) { statusEl.textContent = '🎉 오프닝 정석 마스터 완료!'; turn = 'end'; }
-      else { turn = 'w'; coachEl.innerHTML = `✅ <b>정석입니다!</b><br><span style="color:#f87171;">• ${blackStep.tip}</span><br><br>👉 <b>다음 목표:</b> ${op.steps.at(openingStep).tip}`; }
-    }, 450);
-  } else {
-    playSound('blunder'); selected = null; validMoves = []; renderBoard();
-    coachEl.innerHTML = `⚠️ <b>정석 수순이 아닙니다!</b><br><br>👉 <b>힌트:</b> ${expected.tip}`;
-  }
-}
-
-function finishPromotion(chosenPiece) {
-  promoOverlay.style.display = 'none';
-  if (pendingPromotion) { const m = pendingPromotion; pendingPromotion = null; executePlayerMove(m, chosenPiece); }
-}
-
-function executePlayerMove(m, promoPiece) {
-  history.push(cloneState(state));
-  arrowLayer.innerHTML = '';
-  const piece = state.board.at(m.fr).at(m.fc);
-  const pickedRank = top3Moves.findIndex(item => item.move.fr === m.fr && item.move.fc === m.fc && item.move.tr === m.tr && item.move.tc === m.tc);
-  const toSq = toCoord(m.tr, m.tc);
-  const aiColor = playerColor === 'w' ? 'b' : 'w';
-
-  lastPlayerMoveNotation = (piece.toLowerCase() === 'p' ? '' : piece.toUpperCase()) + toSq;
-  const res = applyMoveToState(state, m, promoPiece);
-  state = res.nextState; lastMove = m; selected = null; validMoves = []; moveCount++;
-  renderBoard();
-
-  const afterScore = getPlayerAdvantageScore(state);
-  updateEvalBar(afterScore);
-  const scoreDrop = prevPlayerEval - afterScore;
-
-  const aiLegal = getAllLegalMoves(state, aiColor), aiInCheck = isKingInCheck(state.board, aiColor);
-  if (aiLegal.length === 0) {
-    statusEl.textContent = aiInCheck ? '🎉 체크메이트 승리!' : '🤝 스테일메이트 무승부!';
-    coachEl.innerHTML = aiInCheck ? '완벽한 체크메이트입니다! 축하합니다!' : '스테일메이트 무승부입니다.';
-    recListEl.innerHTML = '게임 종료'; turn = 'end'; return;
-  }
-
-  let blunderHtml = '';
-  if (scoreDrop >= 160 && pickedRank === -1) {
-    playSound('blunder');
-    blunderHtml = `<div class="blunder-alert">🚨 <b>블런더(치명적 실수) 경고!</b><br>방금 수로 형세가 약 <b>${(scoreDrop / 100).toFixed(1)}점</b> 급락했습니다. <b>[↩ 무르기]</b>로 돌아가 파란 화살표를 확인해 보세요!</div>`;
-  } else {
-    if (aiInCheck) playSound('check');
-    else if (m.castle) playSound('castle');
-    else if (res.captured) playSound('capture');
-    else playSound('move');
-  }
-
-  const moveText = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pieceNames[piece.toLowerCase()] + ' → ' + toSq;
-  let fb = blunderHtml + '<b>내 선택: ' + moveText + '</b> ';
-  if (pickedRank === 0) fb += '<span style="color:#4ade80;">(🌟 1순위 최선의 수!)</span>';
-  else if (pickedRank === 1 || pickedRank === 2) fb += '<span style="color:#60a5fa;">(👍 ' + (pickedRank + 1) + '순위 우수 수)</span>';
-  lastPlayerFeedback = fb; coachEl.innerHTML = fb;
-
-  turn = aiColor;
-  statusEl.textContent = 'AI가 수읽기 중...';
-  recListEl.innerHTML = '<div style="color:#888; font-size:13px;">AI가 응수할 때까지 대기 중...</div>';
-  setTimeout(makeAIMove, 120);
-}
-
-function makeAIMove() {
-  const aiColor = playerColor === 'w' ? 'b' : 'w';
-  const moves = getAllLegalMoves(state, aiColor);
-  if (moves.length === 0) return;
-
-  if (moveCount === 0 && aiColor === 'w') {
-    const picked = openingBookWhite.at(Math.floor(Math.random() * openingBookWhite.length));
-    const found = moves.find(m => m.fr === picked.fr && m.fc === picked.fc && m.tr === picked.tr && m.tc === picked.tc);
-    if (found) { finishAIMove(found, picked); return; }
-  }
-  if (moveCount === 1 && aiColor === 'b' && openingBookBlack[lastPlayerMoveNotation]) {
-    const candidates = openingBookBlack[lastPlayerMoveNotation];
-    const picked = candidates.at(Math.floor(Math.random() * candidates.length));
-    const found = moves.find(m => m.fr === picked.fr && m.fc === picked.fc && m.tr === picked.tr && m.tc === picked.tc);
-    if (found) { finishAIMove(found, picked); return; }
-  }
-
-  const rating = parseInt(document.getElementById('difficulty').value, 10);
-  if (sfReady) {
-    const skillMap = { 1200: 3, 1600: 8, 2000: 14, 2600: 20 };
-    const depthMap = { 1200: 5, 1600: 8, 2000: 11, 2600: 15 };
-    sfCallback = function(line) {
-      if (line.startsWith('bestmove')) {
-        sfCallback = null;
-        const uci = line.split(' ').at(1);
-        const mObj = uciToMoveObj(uci, state, aiColor) || moves.at(0);
-        finishAIMove(mObj, null);
-      }
-    };
     sfWorker.postMessage('setoption name MultiPV value 1');
     sfWorker.postMessage('setoption name Skill Level value ' + (skillMap[rating] || 14));
     sfWorker.postMessage('position fen ' + boardToFEN(state, aiColor));
