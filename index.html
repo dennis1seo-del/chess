@@ -214,8 +214,15 @@ function boardToFEN(s, activeTurn) {
 function uciToMoveObj(uci, s, color) {
   if (!uci || uci.length < 4) return null;
   const fc = uci.charCodeAt(0) - 97, fr = 8 - parseInt(uci.charAt(1), 10);
-  const tc = uci.charCodeAt(2) - 97, tr = 8 - parseInt(uci.charAt(3), 10);
+  let tc = uci.charCodeAt(2) - 97, tr = 8 - parseInt(uci.charAt(3), 10);
   const promo = uci.length > 4 ? uci.charAt(4) : null;
+
+  // 스톡피쉬가 캐슬링을 룩 좌표(e1h1, e1a1)로 줄 경우 표준 킹 도착 칸(g1, c1)으로 보정
+  const p = s.board.at(fr) ? s.board.at(fr).at(fc) : null;
+  if (p && p.toLowerCase() === 'k' && fr === tr && Math.abs(tc - fc) > 1) {
+    tc = tc > fc ? 6 : 2;
+  }
+
   const legal = getAllLegalMoves(s, color);
   const found = legal.find(m => m.fr === fr && m.fc === fc && m.tr === tr && m.tc === tc);
   if (found && promo) found.promo = color === 'w' ? promo.toUpperCase() : promo.toLowerCase();
@@ -881,7 +888,7 @@ function analyzeTop3ForPlayer() {
     sfWorker.postMessage('setoption name MultiPV value 3');
     sfWorker.postMessage('setoption name Skill Level value 20');
     sfWorker.postMessage('position fen ' + fen);
-    sfWorker.postMessage('go depth 10');
+    sfWorker.postMessage('go movetime 600');
   } else {
     setTimeout(runLocalTop3, 40);
   }
