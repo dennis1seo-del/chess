@@ -846,11 +846,11 @@ function generateMoveReason(m) {
 }
 function analyzeTop3ForPlayer() {
   if (turn !== playerColor || appMode !== 'game') return;
-  recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">후보수 수읽기 분석 중...</div>';
+  recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">Stockfish 19 최선의 수 분석 중...</div>';
 
   if (sfReady) {
     const fen = boardToFEN(state, playerColor);
-    const multiMoves = {};
+    const multiMoves = [];
     let currentScore = 0;
     sfCallback = function(line) {
       if (turn !== playerColor || appMode !== 'game') return;
@@ -870,13 +870,23 @@ function analyzeTop3ForPlayer() {
         }
       } else if (line.startsWith('bestmove')) {
         sfCallback = null;
-        top3Moves = [multiMoves, multiMoves, multiMoves].filter(item => item && item.move);
+        top3Moves = [multiMoves.at(1), multiMoves.at(2), multiMoves.at(3)].filter(item => item && item.move);
         if (top3Moves.length === 0) { runLocalTop3(); return; }
         prevPlayerEval = currentScore;
         updateEvalBar(prevPlayerEval);
         renderTop3List();
       }
     };
+    sfWorker.postMessage('stop');
+    sfWorker.postMessage('setoption name MultiPV value 3');
+    sfWorker.postMessage('setoption name Skill Level value 20');
+    sfWorker.postMessage('position fen ' + fen);
+    sfWorker.postMessage('go depth 10');
+  } else {
+    setTimeout(runLocalTop3, 40);
+  }
+}
+
     sfWorker.postMessage('stop');
     sfWorker.postMessage('setoption name MultiPV value 3');
     sfWorker.postMessage('setoption name Skill Level value 20');
