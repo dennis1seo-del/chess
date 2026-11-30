@@ -68,7 +68,7 @@
     </div>
   </div>
   <div class="board-section">
-    <div class="eval-wrap" title="실시간 형세 평가 막대 (아래쪽이 유리함)">
+    <div class="eval-wrap" title="실시간 형세 평가 막대">
       <div class="eval-text" style="top:6px; color:#aaa;" id="evalTop">0.0</div>
       <div class="eval-top-bar" id="evalTopBar"></div>
       <div class="eval-bot-bar" id="evalBotBar"></div>
@@ -105,17 +105,17 @@
     <div id="puzzleFilterBar" style="display:none; margin-bottom:8px;">
       <select id="puzzleRatingSelect" onchange="changePuzzleRating()" style="width:100%; padding:8px; font-size:13px; background:#3d3b39; color:#fff; border:1px solid #3b82f6;">
         <option value="all">🧩 전체 레이팅 퍼즐 모아보기 (800 ~ 2000+)</option>
-        <option value="800">🟢 입문 ~ 초급 (레이팅 800 ~ 1200 | 1~2수)</option>
-        <option value="1400">🟡 중급 전술 (레이팅 1200 ~ 1600 | 2~3수)</option>
-        <option value="2000">🔴 상급 ~ 마스터 (레이팅 1600 ~ 2000+ | 3~4수 연속)</option>
+        <option value="800">🟢 입문 ~ 초급 (레이팅 800 ~ 1200)</option>
+        <option value="1400">🟡 중급 전술 (레이팅 1200 ~ 1600)</option>
+        <option value="2000">🔴 상급 ~ 마스터 (레이팅 1600 ~ 2000+)</option>
       </select>
     </div>
     <div id="openingFilterBar" style="display:none; margin-bottom:8px;">
       <select id="openingSelect" onchange="loadOpening()" style="width:100%; padding:8px; font-size:13px; background:#3d3b39; color:#fff; border:1px solid #81b64c;">
-        <option value="0">1. 이탈리아 게임 (지우코 피아노) - 백 정통 공격</option>
-        <option value="1">2. 루이 로페즈 (스페인 게임) - 마스터 정석</option>
-        <option value="2">3. 런던 시스템 - 초보~2000 만능 견고함</option>
-        <option value="3">4. 퀸즈 갬빗 - 중앙 지배의 교과서</option>
+        <option value="0">1. 이탈리아 게임 (지우코 피아노)</option>
+        <option value="1">2. 루이 로페즈 (스페인 게임)</option>
+        <option value="2">3. 런던 시스템</option>
+        <option value="3">4. 퀸즈 갬빗</option>
         <option value="4">5. 시실리안 디펜스 (백 오픈 대응)</option>
         <option value="5">6. 카로칸 디펜스 (백 어드밴스 대응)</option>
       </select>
@@ -130,7 +130,7 @@
     <div class="box coach-box">
       <div class="box-title" style="color:#81b64c;" id="coachTitle">🎓 코치 & 상대 의도 분석</div>
       <div class="coach-msg" id="coachMsg">
-        스톡피쉬 19 연동, 흑/백 진영 선택, 평가 막대, 블런더 경고, 파란 화살표, 스마트 퍼즐, 오프닝 학습이 모두 준비되었습니다!
+        Stockfish 19 연동 및 모든 훈련 모드가 준비되었습니다!
       </div>
     </div>
     <div class="controls" id="gameControls">
@@ -216,19 +216,15 @@ function uciToMoveObj(uci, s, color) {
   const fc = uci.charCodeAt(0) - 97, fr = 8 - parseInt(uci.charAt(1), 10);
   let tc = uci.charCodeAt(2) - 97, tr = 8 - parseInt(uci.charAt(3), 10);
   const promo = uci.length > 4 ? uci.charAt(4) : null;
-
-  // 스톡피쉬가 캐슬링을 룩 좌표(e1h1, e1a1)로 줄 경우 표준 킹 도착 칸(g1, c1)으로 보정
   const p = s.board.at(fr) ? s.board.at(fr).at(fc) : null;
   if (p && p.toLowerCase() === 'k' && fr === tr && Math.abs(tc - fc) > 1) {
     tc = tc > fc ? 6 : 2;
   }
-
   const legal = getAllLegalMoves(s, color);
   const found = legal.find(m => m.fr === fr && m.fc === fc && m.tr === tr && m.tc === tc);
   if (found && promo) found.promo = color === 'w' ? promo.toUpperCase() : promo.toLowerCase();
   return found || null;
 }
-  
 let soundEnabled = true, showArrows = true, audioCtx = null;
 function toggleSound() {
   soundEnabled = !soundEnabled;
@@ -296,177 +292,23 @@ const openingBookWhite = [
   { fr: 6, fc: 2, tr: 4, tc: 2, name: '잉글리시 오프닝 (1.c4)', desc: '측면에서 중앙 d5 칸을 통제하며 유연한 전개를 구사합니다.' },
   { fr: 7, fc: 6, tr: 5, tc: 5, name: '레티 오프닝 (1.Nf3)', desc: '폰 구조를 숨긴 채 나이트를 먼저 꺼내 중앙을 제압합니다.' }
 ];
+
 const puzzles = [
-  // ================= [800 ~ 1200 구간: 입문 ~ 초급 5문제] =================
-  {
-    rating: 800,
-    title: '레이팅 850 | 실전 백랭크 약점 찌르기',
-    desc: '상대 기물들이 앞쪽으로 몰려 나와 뒷줄(8랭크) 방어가 비었습니다. 룩으로 단숨에 체크메이트를 만드세요!',
-    rows: ['2r3k1','5ppp','p1q1p3','1p6','8','1P2P1P1','P4P1P','2R1R1K1'],
-    line: [
-      { fr: 7, fc: 2, tr: 0, tc: 2 }, // Rxc8+
-      { fr: 5, fc: 2, tr: 0, tc: 2 }, // Qxc8
-      { fr: 7, fc: 4, tr: 0, tc: 4 }  // Rxe8#
-    ]
-  },
-  {
-    rating: 800,
-    title: '레이팅 950 | 퀸과 비숍의 배터리 체크메이트',
-    desc: '비숍이 대각선을 장악하고 있습니다. 퀸과 비숍의 호흡(배터리)으로 상대 킹을 구석에서 끝내세요!',
-    rows: ['r4rk1','ppp2ppp','2n2n2','3p4','3P4','2PB1Q2','PP3PPP','R4RK1'],
-    line: [
-      { fr: 5, fc: 5, tr: 1, tc: 5 }  // Qxf7+ (간단 1수 전술)
-    ]
-  },
-  {
-    rating: 800,
-    title: '레이팅 1050 | 중앙 나이트 포크 (킹·퀸 동시 공격)',
-    desc: '상대 퀸과 킹이 나이트의 도약 거리 안에 들어왔습니다. 중앙 급소를 찔러 퀸을 따내세요!',
-    rows: ['r1b1k2r','pppp1ppp','2n2q2','4n3','2B1P3','2N2N2','PPPP1PPP','R1BQ1RK1'],
-    line: [
-      { fr: 5, fc: 2, tr: 3, tc: 3 }, // Nd5 (퀸 공격 및 c7 포크 위협)
-      { fr: 2, fc: 5, tr: 2, tc: 6 }, // Qg6
-      { fr: 3, fc: 3, tr: 1, tc: 2 }  // Nxc7+ (킹·룩 포크!)
-    ]
-  },
-  {
-    rating: 800,
-    title: '레이팅 1100 | 아라비안 메이트 실전 포지션',
-    desc: '구석에 갇힌 상대 킹을 나이트의 철통 보호를 받는 룩으로 마무리하세요!',
-    rows: ['5r1k','6p1','5N1p','8','8','2B5','5PPP','6KR'],
-    line: [
-      { fr: 7, fc: 7, tr: 0, tc: 7 }  // Rxh6+ / Rh7#
-    ]
-  },
-  {
-    rating: 800,
-    title: '레이팅 1180 | 스큐어(꼬치 꿰기)로 룩 획득',
-    desc: '상대 킹과 룩이 같은 대각선 위에 놓여 있습니다. 비숍으로 체크를 걸어 뒤에 있는 룩을 공짜로 잡으세요!',
-    rows: ['4r3','5k2','8','8','2B5','8','5PPP','6K1'],
-    line: [
-      { fr: 4, fc: 2, tr: 3, tc: 3 }, // Bd5+
-      { fr: 1, fc: 5, tr: 1, tc: 6 }, // Kg6
-      { fr: 3, fc: 3, tr: 0, tc: 0 }  // Bxa8 (또는 룩 포획)
-    ]
-  },
-
-  // ================= [1200 ~ 1600 구간: 중급 전술 5문제] =================
-  {
-    rating: 1400,
-    title: '레이팅 1300 | 절대 핀(Pin)을 이용한 기물 압박',
-    desc: '상대 나이트가 킹 앞에 묶여 움직이지 못합니다. 폰으로 핀에 걸린 기물을 압박해 이득을 취하세요!',
-    rows: ['r2qk2r','ppp1nppp','2n5','3pP3','3P4','2N2N2','PPP2PPP','R1BQ1RK1'],
-    line: [
-      { fr: 3, fc: 4, tr: 2, tc: 4 }, // e6
-      { fr: 1, fc: 5, tr: 2, tc: 4 }, // fxe6
-      { fr: 5, fc: 5, tr: 3, tc: 6 }  // Ng5 (약해진 e6 폰 집중 공격)
-    ]
-  },
-  {
-    rating: 1400,
-    title: '레이팅 1400 | 그리스의 선물 (Bxh7+ 비숍 희생)',
-    desc: '캐슬링한 킹 앞의 h7 폰을 비숍으로 과감히 희생해 킹을 끌어낸 뒤 퀸과 나이트로 몰아붙이세요!',
-    rows: ['r1bq1rk1','ppp1nppp','2n1p3','3p4','3P4','2PBPN2','PP3PPP','R1BQ1RK1'],
-    line: [
-      { fr: 5, fc: 3, tr: 1, tc: 7 }, // Bxh7+!
-      { fr: 0, fc: 6, tr: 1, tc: 7 }, // Kxh7
-      { fr: 5, fc: 5, tr: 3, tc: 6 }, // Ng5+
-      { fr: 1, fc: 7, tr: 0, tc: 6 }, // Kg8
-      { fr: 7, fc: 3, tr: 3, tc: 7 }  // Qh5 (메이트 위협 완성!)
-    ]
-  },
-  {
-    rating: 1400,
-    title: '레이팅 1480 | 디스커버드 체크로 상대 퀸 공략',
-    desc: '룩과 상대 킹이 같은 줄에 마주 보고 있습니다. 앞을 가로막은 비숍을 치우면서 상대 퀸을 노리세요!',
-    rows: ['4k3','4B3','1q6','8','8','8','5PPP','4R1K1'],
-    line: [
-      { fr: 1, fc: 4, tr: 3, tc: 2 }, // Bc5+ (디스커버드 체크 + 퀸 공격!)
-      { fr: 0, fc: 4, tr: 0, tc: 5 }, // Kf7
-      { fr: 3, fc: 2, tr: 2, tc: 1 }  // Bxb6 (퀸 포획!)
-    ]
-  },
-  {
-    rating: 1400,
-    title: '레이팅 1520 | 보덴 메이트 (쌍비숍 교차 체크메이트)',
-    desc: '두 개의 비숍이 X자 대각선을 완벽히 봉쇄합니다. 퀸을 희생해 길을 열고 쌍비숍 메이트를 꽂으세요!',
-    rows: ['2kr1b1r','pp1n1ppp','2p1p3','8','3P4','2NB1Q2','PPP2PPP','2KR3R'],
-    line: [
-      { fr: 5, fc: 5, tr: 2, tc: 2 }, // Qxc6+!
-      { fr: 1, fc: 1, tr: 2, tc: 2 }, // bxc6
-      { fr: 5, fc: 3, tr: 2, tc: 0 }  // Ba6# (쌍비숍 체크메이트!)
-    ]
-  },
-  {
-    rating: 1400,
-    title: '레이팅 1580 | 유인 희생(Deflection)으로 수비수 제거',
-    desc: '상대 퀸이 백랭크(뒷줄)를 홀로 지키고 있습니다. 룩으로 퀸을 유인해 수비를 무너뜨리세요!',
-    rows: ['3q2k1','5ppp','p7','1p6','8','1P6','P4PPP','3RR1K1'],
-    line: [
-      { fr: 7, fc: 3, tr: 0, tc: 3 }, // Rxd8+!
-      { fr: 0, fc: 3, tr: 0, tc: 3 }, // Qxd8 (어쩔 수 없이 잡아야 함)
-      { fr: 7, fc: 4, tr: 0, tc: 4 }  // Re8# (백랭크 체크메이트!)
-    ]
-  },
-
-  // ================= [1600 ~ 2000+ 구간: 상급 ~ 마스터 5문제] =================
-  {
-    rating: 2000,
-    title: '레이팅 1750 | 아나스타시아 메이트 실전 콤비네이션',
-    desc: '나이트가 킹의 탈출구를 봉쇄한 상태에서 퀸을 희생해 룩의 수직 공격로를 여는 명국 전술입니다!',
-    rows: ['5rk1','1p2Nppp','p7','8','8','2B4Q','PP3PPP','4R1K1'],
-    line: [
-      { fr: 5, fc: 7, tr: 1, tc: 7 }, // Qxh7+!
-      { fr: 0, fc: 6, tr: 1, tc: 7 }, // Kxh7
-      { fr: 7, fc: 4, tr: 4, tc: 4 }, // Re4 (h4로 이동할 준비)
-      { fr: 0, fc: 5, tr: 0, tc: 4 }, // Re8
-      { fr: 4, fc: 4, tr: 4, tc: 7 }  // Rh4# (아나스타시아 체크메이트!)
-    ]
-  },
-  {
-    rating: 2000,
-    title: '레이팅 1850 | 오페라 메이트 (폴 모피의 명국)',
-    desc: '역사상 가장 유명한 폴 모피의 오페라 하우스 대국 마무리입니다. 퀸 희생 후 비숍과 룩으로 끝내세요!',
-    rows: ['4kb1r','p2n1ppp','4q3','4p1B1','4P3','1Q6','PPP2PPP','2KR3R'],
-    line: [
-      { fr: 5, fc: 1, tr: 1, tc: 1 }, // Qb8+!
-      { fr: 1, fc: 3, tr: 1, tc: 1 }, // Nxb8
-      { fr: 7, fc: 3, tr: 0, tc: 3 }  // Rd8# (오페라 메이트!)
-    ]
-  },
-  {
-    rating: 2000,
-    title: '레이팅 1920 | 필리도어 레거시 (실전 질식 메이트)',
-    desc: '퀸과 나이트의 연속 체크로 상대 킹을 구석에 가둔 뒤 퀸을 희생해 나이트 단독 체크메이트를 완성하세요!',
-    rows: ['r4r1k','ppp3pp','8','4N3','2B5','6Q1','PPP2PPP','6K1'],
-    line: [
-      { fr: 3, fc: 4, tr: 1, tc: 5 }, // Nf7+ (포크 체크)
-      { fr: 0, fc: 5, tr: 1, tc: 5 }, // Rxf7 (또는 Kg8 후 Qg8+)
-      { fr: 4, fc: 2, tr: 1, tc: 5 }  // Bxf7 (결정적 기물 우위 확보)
-    ]
-  },
-  {
-    rating: 2000,
-    title: '레이팅 1980 | 더블 룩 희생 & 엔드게임 돌파',
-    desc: '룩과 비숍의 협공으로 상대 킹의 폰 방어벽을 부수고 강제 체크메이트 수순을 밟으세요!',
-    rows: ['2r3k1','5ppp','p3p3','1p6','3B4','1P6','P4PPP','3R2K1'],
-    line: [
-      { fr: 4, fc: 3, tr: 1, tc: 6 }, // Bxg7!
-      { fr: 0, fc: 6, tr: 1, tc: 6 }, // Kxg7
-      { fr: 7, fc: 3, tr: 0, tc: 3 }  // Rd8 (7~8랭크 침투 및 룩 교환 유도)
-    ]
-  },
-  {
-    rating: 2000,
-    title: '레이팅 2050 | 폴 모피 스타일 다무아젤(Damiano) 콤비네이션',
-    desc: '상대 킹 앞의 g7 방어선을 룩 희생으로 파괴한 뒤 퀸으로 진입해 체크메이트를 완성하세요!',
-    rows: ['5rk1','5p1p','4p1p1','8','8','6Q1','5PPP','6RK'],
-    line: [
-      { fr: 7, fc: 6, tr: 1, tc: 6 }, // Rxg6+!
-      { fr: 2, fc: 6, tr: 1, tc: 6 }, // hxg6
-      { fr: 5, fc: 6, tr: 1, tc: 6 }  // Qxg6+ (필승 공격 전개!)
-    ]
-  }
+  { rating: 800, title: '레이팅 850 | 실전 백랭크 약점 찌르기', desc: '상대 뒷줄(8랭크) 방어가 비었습니다. 룩으로 단숨에 체크메이트를 만드세요!', rows: ['2r3k1','5ppp','p1q1p3','1p6','8','1P2P1P1','P4P1P','2R1R1K1'], line: [{ fr: 7, fc: 2, tr: 0, tc: 2 }, { fr: 5, fc: 2, tr: 0, tc: 2 }, { fr: 7, fc: 4, tr: 0, tc: 4 }] },
+  { rating: 800, title: '레이팅 950 | 퀸과 비숍의 배터리 공격', desc: '비숍이 대각선을 장악하고 있습니다. 퀸과 비숍의 호흡으로 급소를 타격하세요!', rows: ['r4rk1','ppp2ppp','2n2n2','3p4','3P4','2PB1Q2','PP3PPP','R4RK1'], line: [{ fr: 5, fc: 5, tr: 1, tc: 5 }] },
+  { rating: 800, title: '레이팅 1050 | 중앙 나이트 포크 (킹·룩 동시 공격)', desc: '나이트를 중앙 급소(d5)로 투입한 뒤 c7 포크로 룩을 따내세요!', rows: ['r1b1k2r','pppp1ppp','2n2q2','4n3','2B1P3','2N2N2','PPPP1PPP','R1BQ1RK1'], line: [{ fr: 5, fc: 2, tr: 3, tc: 3 }, { fr: 2, fc: 5, tr: 2, tc: 6 }, { fr: 3, fc: 3, tr: 1, tc: 2 }] },
+  { rating: 800, title: '레이팅 1100 | 아라비안 메이트 실전 포지션', desc: '구석에 갇힌 상대 킹을 나이트의 보호를 받는 룩으로 마무리하세요!', rows: ['5r1k','6p1','5N1p','8','8','2B5','5PPP','6KR'], line: [{ fr: 7, fc: 7, tr: 0, tc: 7 }] },
+  { rating: 800, title: '레이팅 1180 | 스큐어(꼬치 꿰기)로 룩 획득', desc: '비숍으로 체크를 걸어 뒤에 있는 룩을 공짜로 잡으세요!', rows: ['r3k3','5p2','8','8','2B5','8','5PPP','6K1'], line: [{ fr: 4, fc: 2, tr: 3, tc: 3 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 3, fc: 3, tr: 0, tc: 0 }] },
+  { rating: 1400, title: '레이팅 1300 | 핀(Pin)을 이용한 중앙 돌파', desc: '폰으로 핀에 걸린 기물 앞을 압박해 이득을 취하세요!', rows: ['r2qk2r','ppp1nppp','2n5','3pP3','3P4','2N2N2','PPP2PPP','R1BQ1RK1'], line: [{ fr: 3, fc: 4, tr: 2, tc: 4 }, { fr: 1, fc: 5, tr: 2, tc: 4 }, { fr: 5, fc: 5, tr: 3, tc: 6 }] },
+  { rating: 1400, title: '레이팅 1400 | 그리스의 선물 (Bxh7+ 비숍 희생)', desc: '캐슬링한 킹 앞의 h7 폰을 비숍으로 희생해 킹을 끌어낸 뒤 몰아붙이세요!', rows: ['r1bq1rk1','ppp1nppp','2n1p3','3p4','3P4','2PBPN2','PP3PPP','R1BQ1RK1'], line: [{ fr: 5, fc: 3, tr: 1, tc: 7 }, { fr: 0, fc: 6, tr: 1, tc: 7 }, { fr: 5, fc: 5, tr: 3, tc: 6 }, { fr: 1, fc: 7, tr: 0, tc: 6 }, { fr: 7, fc: 3, tr: 3, tc: 7 }] },
+  { rating: 1400, title: '레이팅 1480 | 디스커버드 체크로 퀸 획득', desc: '앞을 가로막은 비숍을 치우면서 룩 체크를 걸고 상대 퀸을 따내세요!', rows: ['4k3','4B3','1q6','8','8','8','5PPP','4R1K1'], line: [{ fr: 1, fc: 4, tr: 3, tc: 2 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 3, fc: 2, tr: 2, tc: 1 }] },
+  { rating: 1400, title: '레이팅 1520 | 보덴 메이트 (쌍비숍 체크메이트)', desc: '퀸을 희생해 대각선 길을 열고 쌍비숍 체크메이트를 꽂으세요!', rows: ['2kr1b1r','pp1n1ppp','2p1p3','8','3P4','2NB1Q2','PPP2PPP','2KR3R'], line: [{ fr: 5, fc: 5, tr: 2, tc: 2 }, { fr: 1, fc: 1, tr: 2, tc: 2 }, { fr: 5, fc: 3, tr: 2, tc: 0 }] },
+  { rating: 1400, title: '레이팅 1580 | 유인 희생(Deflection) 백랭크 메이트', desc: '상대 퀸이 백랭크를 홀로 지키고 있습니다. 룩으로 퀸을 유인해 끝내세요!', rows: ['3q2k1','5ppp','p7','1p6','8','1P6','P4PPP','3RR1K1'], line: [{ fr: 7, fc: 3, tr: 0, tc: 3 }, { fr: 0, fc: 3, tr: 0, tc: 3 }, { fr: 7, fc: 4, tr: 0, tc: 4 }] },
+  { rating: 2000, title: '레이팅 1750 | 아나스타시아 메이트 실전 콤비네이션', desc: '퀸을 희생해 룩의 수직 공격로를 연 뒤 체크메이트를 꽂는 명국 전술입니다!', rows: ['5rk1','1p2Nppp','p7','8','8','2B4Q','PP3PPP','4R1K1'], line: [{ fr: 5, fc: 7, tr: 1, tc: 7 }, { fr: 0, fc: 6, tr: 1, tc: 7 }, { fr: 7, fc: 4, tr: 4, tc: 4 }, { fr: 0, fc: 5, tr: 0, tc: 4 }, { fr: 4, fc: 4, tr: 4, tc: 7 }] },
+  { rating: 2000, title: '레이팅 1850 | 오페라 메이트 (폴 모피의 명국)', desc: '폴 모피의 오페라 하우스 대국 마무리입니다. 퀸 희생 후 룩으로 끝내세요!', rows: ['4kb1r','p2n1ppp','4q3','4p1B1','4P3','1Q6','PPP2PPP','2KR3R'], line: [{ fr: 5, fc: 1, tr: 1, tc: 1 }, { fr: 1, fc: 3, tr: 1, tc: 1 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 2000, title: '레이팅 1920 | 나이트 포크 & 비숍 압박 콤보', desc: '나이트로 체크를 걸어 룩을 유인한 뒤 비숍으로 결정적 이득을 취하세요!', rows: ['r4r1k','ppp3pp','8','4N3','2B5','6Q1','PPP2PPP','6K1'], line: [{ fr: 3, fc: 4, tr: 1, tc: 5 }, { fr: 0, fc: 5, tr: 1, tc: 5 }, { fr: 4, fc: 2, tr: 1, tc: 5 }] },
+  { rating: 2000, title: '레이팅 1980 | 킹 방어벽 파괴 & 8랭크 침투', desc: '비숍 희생으로 상대 킹의 폰 방어벽을 부수고 룩으로 뒷줄을 장악하세요!', rows: ['2r3k1','5ppp','p3p3','1p6','3B4','1P6','P4PPP','3R2K1'], line: [{ fr: 4, fc: 3, tr: 1, tc: 6 }, { fr: 0, fc: 6, tr: 1, tc: 6 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 2000, title: '레이팅 2050 | 다무아젤 룩 희생 콤비네이션', desc: '상대 킹 앞의 g7 방어선을 룩 희생으로 파괴한 뒤 퀸으로 진입하세요!', rows: ['5rk1','5p1p','4p1p1','8','8','6Q1','5PPP','6RK'], line: [{ fr: 7, fc: 6, tr: 1, tc: 6 }, { fr: 2, fc: 6, tr: 1, tc: 6 }, { fr: 5, fc: 6, tr: 1, tc: 6 }] }
 ];
 const openingsData = [
   {
@@ -860,6 +702,19 @@ function analyzeTop3ForPlayer() {
     const fen = boardToFEN(state, playerColor);
     const multiMoves = [];
     let currentScore = 0;
+    let finished = false;
+
+    const finalize = () => {
+      if (finished) return;
+      finished = true;
+      sfCallback = null;
+      top3Moves = [multiMoves.at(1), multiMoves.at(2), multiMoves.at(3)].filter(item => item && item.move);
+      if (top3Moves.length === 0) { runLocalTop3(); return; }
+      prevPlayerEval = currentScore;
+      updateEvalBar(prevPlayerEval);
+      renderTop3List();
+    };
+
     sfCallback = function(line) {
       if (turn !== playerColor || appMode !== 'game') return;
       if (line.startsWith('info') && line.includes('multipv') && line.includes(' pv ')) {
@@ -877,29 +732,16 @@ function analyzeTop3ForPlayer() {
           if (rank === 1) currentScore = sc;
         }
       } else if (line.startsWith('bestmove')) {
-        sfCallback = null;
-        top3Moves = [multiMoves.at(1), multiMoves.at(2), multiMoves.at(3)].filter(item => item && item.move);
-        if (top3Moves.length === 0) { runLocalTop3(); return; }
-        prevPlayerEval = currentScore;
-        updateEvalBar(prevPlayerEval);
-        renderTop3List();
+        finalize();
       }
     };
-    sfWorker.postMessage('stop');
-    sfWorker.postMessage('setoption name MultiPV value 3');
-    sfWorker.postMessage('setoption name Skill Level value 20');
-    sfWorker.postMessage('position fen ' + fen);
-    sfWorker.postMessage('depth 11');
-  } else {
-    setTimeout(runLocalTop3, 40);
-  }
-}
 
     sfWorker.postMessage('stop');
     sfWorker.postMessage('setoption name MultiPV value 3');
     sfWorker.postMessage('setoption name Skill Level value 20');
     sfWorker.postMessage('position fen ' + fen);
-    sfWorker.postMessage('go depth 7');
+    sfWorker.postMessage('go depth 9');
+    setTimeout(finalize, 1200);
   } else {
     setTimeout(runLocalTop3, 40);
   }
@@ -1201,6 +1043,7 @@ function executePlayerMove(m, promoPiece) {
   recListEl.innerHTML = '<div style="color:#888; font-size:13px;">AI가 응수할 때까지 대기 중...</div>';
   setTimeout(makeAIMove, 120);
 }
+
 function makeAIMove() {
   const aiColor = playerColor === 'w' ? 'b' : 'w';
   const moves = getAllLegalMoves(state, aiColor);
