@@ -15,7 +15,8 @@
   .board-wrap { position: relative; width: 536px; height: 536px; }
   .board { display: grid; grid-template-columns: repeat(8, 66px); grid-template-rows: repeat(8, 66px); border: 4px solid #141312; touch-action: manipulation; }
   .arrow-layer { position: absolute; top: 4px; left: 4px; width: 528px; height: 528px; pointer-events: none; z-index: 5; }
-  .square { width: 66px; height: 66px; display: flex; justify-content: center; align-items: center; font-size: 46px; cursor: pointer; position: relative; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .square { width: 66px; height: 66px; display: flex; justify-content: center; align-items: center; cursor: pointer; position: relative; user-select: none; -webkit-tap-highlight-color: transparent; }
+  .piece-img { width: 54px; height: 54px; pointer-events: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,0.35)); }
   .light { background: #eeeed2; color: #000; }
   .dark { background: #769656; color: #000; }
   .selected { background: #baca44 !important; }
@@ -156,7 +157,21 @@ const recListEl = document.getElementById('recList');
 const promoOverlay = document.getElementById('promoOverlay');
 const engineBadge = document.getElementById('engineBadge');
 
-const pieceIcons = { p: '♟', r: '♜', n: '♞', b: '♝', q: '♛', k: '♚', P: '♙', R: '♖', N: '♘', B: '♗', Q: '♕', K: '♔' };
+const svgBase = 'https://wikimedia.org';
+const pieceIcons = {
+  P: svgBase + '4/45/Chess_plt45.svg',
+  N: svgBase + '7/70/Chess_nlt45.svg',
+  B: svgBase + 'b/b1/Chess_blt45.svg',
+  R: svgBase + '7/72/Chess_rlt45.svg',
+  Q: svgBase + '1/15/Chess_qlt45.svg',
+  K: svgBase + '4/42/Chess_klt45.svg',
+  p: svgBase + 'c/c7/Chess_pdt45.svg',
+  n: svgBase + 'e/ef/Chess_ndt45.svg',
+  b: svgBase + '9/98/Chess_bdt45.svg',
+  r: svgBase + 'f/ff/Chess_rdt45.svg',
+  q: svgBase + '4/47/Chess_qdt45.svg',
+  k: svgBase + 'f/f0/Chess_kdt45.svg'
+};
 const pieceNames = { p: '폰', n: '나이트', b: '비숍', r: '룩', q: '퀸', k: '킹' };
 const pieceValues = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
 
@@ -888,7 +903,12 @@ function renderBoard() {
       if ((piece === 'K' && wCheck) || (piece === 'k' && bCheck)) sq.classList.add('in-check');
       const moveHint = validMoves.find(m => m.tr === r && m.tc === c);
       if (moveHint) sq.classList.add((piece || moveHint.isEp) ? 'capture-hint' : 'hint');
-      if (piece) sq.textContent = pieceIcons[piece];
+            if (piece) {
+        const img = document.createElement('img');
+        img.src = pieceIcons[piece];
+        img.className = 'piece-img';
+        sq.appendChild(img);
+      }
 
       if (sc === 0) {
         const rankSpan = document.createElement('span');
