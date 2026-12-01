@@ -909,7 +909,7 @@ function renderBoard() {
       if ((piece === 'K' && wCheck) || (piece === 'k' && bCheck)) sq.classList.add('in-check');
       const moveHint = validMoves.find(m => m.tr === r && m.tc === c);
       if (moveHint) sq.classList.add((piece || moveHint.isEp) ? 'capture-hint' : 'hint');
-            if (piece) {
+      if (piece) {
         const img = document.createElement('img');
         img.src = pieceIcons[piece];
         img.className = 'piece-img';
