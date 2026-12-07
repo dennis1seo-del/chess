@@ -158,7 +158,7 @@ const promoOverlay = document.getElementById('promoOverlay');
 const engineBadge = document.getElementById('engineBadge');
 
 function makePieceSvg(inner) {
-  return `<svg xmlns="http://w3.org" viewBox="0 0 45 45" class="piece-img">${inner}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45" class="piece-img">${inner}</svg>`;
 }
 
 const pieceIcons = {
@@ -180,33 +180,94 @@ const pieceIcons = {
 const pieceNames = { p: '폰', n: '나이트', b: '비숍', r: '룩', q: '퀸', k: '킹' };
 const pieceValues = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 20000 };
 
-let sfWorker = null, sfReady = false, sfCallback = null;
+// ── Stockfish 통신 ──
+// 탐색 요청은 큐에 넣어 한 번에 하나씩만 실행합니다. 각 요청은 자기 탐색의 bestmove로만 끝나므로,
+// 이전 탐색의 결과가 다음 요청(예: AI 착수)에 섞여 들어가지 않습니다.
+// searchGen은 새 게임/무르기/모드 전환/착수 때 증가하며, 이전 세대의 비동기 결과는 버려집니다.
+let sfWorker = null, sfReady = false, sfLoading = true, sfFailed = false;
+let sfJob = null, searchGen = 0;
+const sfQueue = [];
+
 function initStockfish() {
   try {
     sfWorker = new Worker('stockfish-19-lite-single.js');
-    sfWorker.onmessage = function(e) {
-      const line = String(e.data);
-      if (line.includes('uciok')) {
-        sfReady = true;
-        engineBadge.textContent = '⚡ Stockfish 19 연동됨';
-        engineBadge.style.background = '#14532d';
-        engineBadge.style.color = '#86efac';
-        if (appMode === 'game' && turn === playerColor) analyzeTop3ForPlayer();
-      }
-      if (sfCallback) sfCallback(line);
-    };
-    sfWorker.onerror = function() { fallbackToLocalEngine(); };
+    sfWorker.onmessage = e => onEngineLine(String(e.data));
+    sfWorker.onerror = () => fallbackToLocalEngine();
     sfWorker.postMessage('uci');
     setTimeout(() => { if (!sfReady) fallbackToLocalEngine(); }, 4000);
   } catch (err) {
     fallbackToLocalEngine();
   }
 }
+
+function mateToScore(n) { return (n > 0 ? 1 : -1) * (10000 - Math.abs(n) * 10); }
+
+function onEngineLine(line) {
+  if (line.startsWith('uciok')) {
+    if (sfFailed) return;
+    sfReady = true; sfLoading = false;
+    engineBadge.textContent = '⚡ Stockfish 19 연동됨';
+    engineBadge.style.background = '#14532d';
+    engineBadge.style.color = '#86efac';
+    if (appMode === 'game' && turn === playerColor) analyzeTop3ForPlayer();
+    return;
+  }
+  if (!sfJob) return;
+  if (line.startsWith('info') && line.includes(' pv ')) {
+    const mpMatch = line.match(/ multipv (\d+)/);
+    const pvMatch = line.match(/ pv ([a-h][1-8][a-h][1-8][qrbn]?)/);
+    const cpMatch = line.match(/ score cp (-?\d+)/);
+    const mateMatch = line.match(/ score mate (-?\d+)/);
+    if (pvMatch && (cpMatch || mateMatch)) {
+      const rank = mpMatch ? parseInt(mpMatch[1], 10) : 1;
+      const score = cpMatch ? parseInt(cpMatch[1], 10) : mateToScore(parseInt(mateMatch[1], 10));
+      sfJob.lines[rank] = { uci: pvMatch[1], score };
+    }
+  } else if (line.startsWith('bestmove')) {
+    const job = sfJob;
+    sfJob = null;
+    clearTimeout(job.timer);
+    job.resolve({ bestmove: line.split(' ')[1], lines: job.lines });
+    startNextSearch();
+  }
+}
+
+// 결과: { bestmove, lines: [, {uci, score}, ...] } (score는 둘 차례 기준 센티폰). 엔진이 없으면 null.
+function sfSearch(fen, { multipv = 1, skill = 20, depth = 10, maxMs = 0 } = {}) {
+  return new Promise(resolve => {
+    if (!sfReady) { resolve(null); return; }
+    sfQueue.push({ fen, multipv, skill, depth, maxMs, resolve, lines: [] });
+    startNextSearch();
+  });
+}
+
+function startNextSearch() {
+  if (sfJob || sfQueue.length === 0) return;
+  const job = sfJob = sfQueue.shift();
+  sfWorker.postMessage('setoption name MultiPV value ' + job.multipv);
+  sfWorker.postMessage('setoption name Skill Level value ' + job.skill);
+  sfWorker.postMessage('position fen ' + job.fen);
+  sfWorker.postMessage('go depth ' + job.depth);
+  if (job.maxMs) job.timer = setTimeout(() => { if (sfJob === job) sfWorker.postMessage('stop'); }, job.maxMs);
+}
+
+// 진행 중/대기 중인 모든 탐색을 무효화합니다.
+function cancelSearches() {
+  searchGen++;
+  while (sfQueue.length) sfQueue.shift().resolve(null);
+  if (sfJob && sfWorker) sfWorker.postMessage('stop');
+}
+
 function fallbackToLocalEngine() {
-  sfReady = false;
+  if (sfFailed) return;
+  sfFailed = true; sfReady = false; sfLoading = false;
+  if (sfWorker) { try { sfWorker.terminate(); } catch (e) {} }
+  if (sfJob) { clearTimeout(sfJob.timer); sfJob.resolve(null); sfJob = null; }
+  while (sfQueue.length) sfQueue.shift().resolve(null);
   engineBadge.textContent = '🧠 내장 4수 엔진';
   engineBadge.style.background = '#374151';
   engineBadge.style.color = '#d1d5db';
+  if (appMode === 'game' && turn === playerColor) analyzeTop3ForPlayer();
 }
 
 function boardToFEN(s, activeTurn) {
@@ -314,21 +375,21 @@ const openingBookWhite = [
 ];
 
 const puzzles = [
-  { rating: 800, title: '레이팅 850 | 실전 백랭크 약점 찌르기', desc: '상대 뒷줄(8랭크) 방어가 비었습니다. 룩으로 단숨에 체크메이트를 만드세요!', rows: ['2r3k1','5ppp','p1q1p3','1p6','8','1P2P1P1','P4P1P','2R1R1K1'], line: [{ fr: 7, fc: 2, tr: 0, tc: 2 }, { fr: 5, fc: 2, tr: 0, tc: 2 }, { fr: 7, fc: 4, tr: 0, tc: 4 }] },
-  { rating: 800, title: '레이팅 950 | 퀸과 비숍의 배터리 공격', desc: '비숍이 대각선을 장악하고 있습니다. 퀸과 비숍의 호흡으로 급소를 타격하세요!', rows: ['r4rk1','ppp2ppp','2n2n2','3p4','3P4','2PB1Q2','PP3PPP','R4RK1'], line: [{ fr: 5, fc: 5, tr: 1, tc: 5 }] },
+  { rating: 800, title: '레이팅 850 | 실전 백랭크 약점 찌르기', desc: '상대 뒷줄(8랭크)을 지키는 기물은 룩 하나뿐입니다. 겹친 두 룩으로 백랭크를 뚫으세요!', rows: ['2r3k1','5ppp','p7','1p6','8','1P6','P3RPPP','4R1K1'], line: [{ fr: 6, fc: 4, tr: 0, tc: 4 }, { fr: 0, fc: 2, tr: 0, tc: 4 }, { fr: 7, fc: 4, tr: 0, tc: 4 }] },
+  { rating: 800, title: '레이팅 950 | 퀸과 비숍의 배터리 공격', desc: '비숍이 대각선을 장악하고 있습니다. 퀸과 비숍의 호흡으로 급소를 타격하세요!', rows: ['r2q1rk1','ppp2ppp','2n5','8','4Q3','3B4','PPP2PPP','R4RK1'], line: [{ fr: 4, fc: 4, tr: 1, tc: 7 }] },
   { rating: 800, title: '레이팅 1050 | 중앙 나이트 포크 (킹·룩 동시 공격)', desc: '나이트를 중앙 급소(d5)로 투입한 뒤 c7 포크로 룩을 따내세요!', rows: ['r1b1k2r','pppp1ppp','2n2q2','4n3','2B1P3','2N2N2','PPPP1PPP','R1BQ1RK1'], line: [{ fr: 5, fc: 2, tr: 3, tc: 3 }, { fr: 2, fc: 5, tr: 2, tc: 6 }, { fr: 3, fc: 3, tr: 1, tc: 2 }] },
-  { rating: 800, title: '레이팅 1100 | 아라비안 메이트 실전 포지션', desc: '구석에 갇힌 상대 킹을 나이트의 보호를 받는 룩으로 마무리하세요!', rows: ['5r1k','6p1','5N1p','8','8','2B5','5PPP','6KR'], line: [{ fr: 7, fc: 7, tr: 0, tc: 7 }] },
+  { rating: 800, title: '레이팅 1100 | 아라비안 메이트 실전 포지션', desc: '구석에 갇힌 상대 킹을 나이트의 보호를 받는 룩으로 마무리하세요!', rows: ['5r1k','1R6','p4N2','8','8','8','5PPP','6K1'], line: [{ fr: 1, fc: 1, tr: 1, tc: 7 }] },
   { rating: 800, title: '레이팅 1180 | 스큐어(꼬치 꿰기)로 룩 획득', desc: '비숍으로 체크를 걸어 뒤에 있는 룩을 공짜로 잡으세요!', rows: ['r3k3','5p2','8','8','2B5','8','5PPP','6K1'], line: [{ fr: 4, fc: 2, tr: 3, tc: 3 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 3, fc: 3, tr: 0, tc: 0 }] },
   { rating: 1400, title: '레이팅 1300 | 핀(Pin)을 이용한 중앙 돌파', desc: '폰으로 핀에 걸린 기물 앞을 압박해 이득을 취하세요!', rows: ['r2qk2r','ppp1nppp','2n5','3pP3','3P4','2N2N2','PPP2PPP','R1BQ1RK1'], line: [{ fr: 3, fc: 4, tr: 2, tc: 4 }, { fr: 1, fc: 5, tr: 2, tc: 4 }, { fr: 5, fc: 5, tr: 3, tc: 6 }] },
   { rating: 1400, title: '레이팅 1400 | 그리스의 선물 (Bxh7+ 비숍 희생)', desc: '캐슬링한 킹 앞의 h7 폰을 비숍으로 희생해 킹을 끌어낸 뒤 몰아붙이세요!', rows: ['r1bq1rk1','ppp1nppp','2n1p3','3p4','3P4','2PBPN2','PP3PPP','R1BQ1RK1'], line: [{ fr: 5, fc: 3, tr: 1, tc: 7 }, { fr: 0, fc: 6, tr: 1, tc: 7 }, { fr: 5, fc: 5, tr: 3, tc: 6 }, { fr: 1, fc: 7, tr: 0, tc: 6 }, { fr: 7, fc: 3, tr: 3, tc: 7 }] },
-  { rating: 1400, title: '레이팅 1480 | 디스커버드 체크로 퀸 획득', desc: '앞을 가로막은 비숍을 치우면서 룩 체크를 걸고 상대 퀸을 따내세요!', rows: ['4k3','4B3','1q6','8','8','8','5PPP','4R1K1'], line: [{ fr: 1, fc: 4, tr: 3, tc: 2 }, { fr: 0, fc: 4, tr: 0, tc: 5 }, { fr: 3, fc: 2, tr: 2, tc: 1 }] },
+  { rating: 1400, title: '레이팅 1480 | 디스커버드 체크로 퀸 획득', desc: '앞을 가로막은 비숍을 치우면서 룩 체크를 걸고 상대 퀸을 따내세요!', rows: ['4k3','4B3','1q6','8','8','8','5PPP','4R1K1'], line: [{ fr: 1, fc: 4, tr: 3, tc: 2 }, { fr: 0, fc: 4, tr: 1, tc: 3 }, { fr: 3, fc: 2, tr: 2, tc: 1 }] },
   { rating: 1400, title: '레이팅 1520 | 보덴 메이트 (쌍비숍 체크메이트)', desc: '퀸을 희생해 대각선 길을 열고 쌍비숍 체크메이트를 꽂으세요!', rows: ['2kr1b1r','pp1n1ppp','2p1p3','8','3P4','2NB1Q2','PPP2PPP','2KR3R'], line: [{ fr: 5, fc: 5, tr: 2, tc: 2 }, { fr: 1, fc: 1, tr: 2, tc: 2 }, { fr: 5, fc: 3, tr: 2, tc: 0 }] },
-  { rating: 1400, title: '레이팅 1580 | 유인 희생(Deflection) 백랭크 메이트', desc: '상대 퀸이 백랭크를 홀로 지키고 있습니다. 룩으로 퀸을 유인해 끝내세요!', rows: ['3q2k1','5ppp','p7','1p6','8','1P6','P4PPP','3RR1K1'], line: [{ fr: 7, fc: 3, tr: 0, tc: 3 }, { fr: 0, fc: 3, tr: 0, tc: 3 }, { fr: 7, fc: 4, tr: 0, tc: 4 }] },
-  { rating: 2000, title: '레이팅 1750 | 아나스타시아 메이트 실전 콤비네이션', desc: '퀸을 희생해 룩의 수직 공격로를 연 뒤 체크메이트를 꽂는 명국 전술입니다!', rows: ['5rk1','1p2Nppp','p7','8','8','2B4Q','PP3PPP','4R1K1'], line: [{ fr: 5, fc: 7, tr: 1, tc: 7 }, { fr: 0, fc: 6, tr: 1, tc: 7 }, { fr: 7, fc: 4, tr: 4, tc: 4 }, { fr: 0, fc: 5, tr: 0, tc: 4 }, { fr: 4, fc: 4, tr: 4, tc: 7 }] },
-  { rating: 2000, title: '레이팅 1850 | 오페라 메이트 (폴 모피의 명국)', desc: '폴 모피의 오페라 하우스 대국 마무리입니다. 퀸 희생 후 룩으로 끝내세요!', rows: ['4kb1r','p2n1ppp','4q3','4p1B1','4P3','1Q6','PPP2PPP','2KR3R'], line: [{ fr: 5, fc: 1, tr: 1, tc: 1 }, { fr: 1, fc: 3, tr: 1, tc: 1 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 1400, title: '레이팅 1580 | 유인 희생(Deflection) 백랭크 메이트', desc: '상대 룩이 백랭크를 홀로 지키고 있습니다. 퀸을 희생해 룩을 유인한 뒤 끝내세요!', rows: ['2r3k1','5ppp','p7','1p6','8','1P6','P2Q1PPP','3R2K1'], line: [{ fr: 6, fc: 3, tr: 0, tc: 3 }, { fr: 0, fc: 2, tr: 0, tc: 3 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
+  { rating: 2000, title: '레이팅 1750 | 아나스타시아 메이트 실전 콤비네이션', desc: '퀸을 희생해 룩의 수직 공격로를 연 뒤 체크메이트를 꽂는 명국 전술입니다!', rows: ['5r1k','1p2Nppp','p7','8','8','2B4Q','PP3PPP','4R1K1'], line: [{ fr: 5, fc: 7, tr: 1, tc: 7 }, { fr: 0, fc: 7, tr: 1, tc: 7 }, { fr: 7, fc: 4, tr: 4, tc: 4 }, { fr: 0, fc: 5, tr: 0, tc: 4 }, { fr: 4, fc: 4, tr: 4, tc: 7 }] },
+  { rating: 2000, title: '레이팅 1850 | 오페라 메이트 (폴 모피의 명국)', desc: '폴 모피의 오페라 하우스 대국 마무리입니다. 퀸 희생 후 룩으로 끝내세요!', rows: ['4kb1r','p2n1ppp','4q3','4p1B1','4P3','1Q6','PPP2PPP','2KR3R'], line: [{ fr: 5, fc: 1, tr: 0, tc: 1 }, { fr: 1, fc: 3, tr: 0, tc: 1 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
   { rating: 2000, title: '레이팅 1920 | 나이트 포크 & 비숍 압박 콤보', desc: '나이트로 체크를 걸어 룩을 유인한 뒤 비숍으로 결정적 이득을 취하세요!', rows: ['r4r1k','ppp3pp','8','4N3','2B5','6Q1','PPP2PPP','6K1'], line: [{ fr: 3, fc: 4, tr: 1, tc: 5 }, { fr: 0, fc: 5, tr: 1, tc: 5 }, { fr: 4, fc: 2, tr: 1, tc: 5 }] },
   { rating: 2000, title: '레이팅 1980 | 킹 방어벽 파괴 & 8랭크 침투', desc: '비숍 희생으로 상대 킹의 폰 방어벽을 부수고 룩으로 뒷줄을 장악하세요!', rows: ['2r3k1','5ppp','p3p3','1p6','3B4','1P6','P4PPP','3R2K1'], line: [{ fr: 4, fc: 3, tr: 1, tc: 6 }, { fr: 0, fc: 6, tr: 1, tc: 6 }, { fr: 7, fc: 3, tr: 0, tc: 3 }] },
-  { rating: 2000, title: '레이팅 2050 | 다무아젤 룩 희생 콤비네이션', desc: '상대 킹 앞의 g7 방어선을 룩 희생으로 파괴한 뒤 퀸으로 진입하세요!', rows: ['5rk1','5p1p','4p1p1','8','8','6Q1','5PPP','6RK'], line: [{ fr: 7, fc: 6, tr: 1, tc: 6 }, { fr: 2, fc: 6, tr: 1, tc: 6 }, { fr: 5, fc: 6, tr: 1, tc: 6 }] }
+  { rating: 2000, title: '레이팅 2050 | 다무아젤 룩 희생 콤비네이션', desc: '상대 킹 앞의 g7 방어선을 룩 희생으로 파괴한 뒤 퀸으로 진입하세요! (b2 비숍이 g7을 지켜 줍니다)', rows: ['r4rk1','pp3ppp','2p5','7Q','8','1P4R1','PB3PPP','6K1'], line: [{ fr: 5, fc: 6, tr: 1, tc: 6 }, { fr: 0, fc: 6, tr: 0, tc: 7 }, { fr: 3, fc: 7, tr: 1, tc: 7 }] }
 ];
 const openingsData = [
   {
@@ -409,7 +470,7 @@ const openingsData = [
       { m: { fr: 6, fc: 3, tr: 4, tc: 3 }, tip: '2수 [d4]: 중앙에 두 개의 폰을 나란히 세웁니다.' },
       { m: { fr: 1, fc: 3, tr: 3, tc: 3 }, tip: '흑의 응수 [d5]: e4 폰을 반격합니다.' },
       { m: { fr: 4, fc: 4, tr: 3, tc: 4 }, tip: '3수 [e5]: 교환하지 않고 전진해 흑의 킹사이드 공간(f6)을 봉쇄합니다!' },
-      { m: { fr: 0, fc: 2, tr: 4, tc: 5 }, tip: '흑의 응수 [Bf5]: 폰 사슬을 닫기 전 비숍을 먼저 꺼냅니다.' },
+      { m: { fr: 0, fc: 2, tr: 3, tc: 5 }, tip: '흑의 응수 [Bf5]: 폰 사슬을 닫기 전 비숍을 먼저 꺼냅니다.' },
       { m: { fr: 7, fc: 6, tr: 5, tc: 5 }, tip: '4수 [Nf3]: 중앙 e5 폰을 보호하며 기물 전개를 이어갑니다.' }
     ]
   }
@@ -585,14 +646,14 @@ function getAllLegalMoves(s, color) {
 }
 
 function updateEvalBar(playerCentipawns) {
-  const pawns = (playerCentipawns / 100).toFixed(1);
   const clamped = Math.max(-800, Math.min(800, playerCentipawns));
   const playerPercent = 50 + (clamped / 800) * 45;
   document.getElementById('evalTopBar').style.height = (100 - playerPercent) + '%';
   document.getElementById('evalTopBar').style.background = playerColor === 'w' ? '#333' : '#f3f4f6';
   document.getElementById('evalBotBar').style.background = playerColor === 'w' ? '#f3f4f6' : '#333';
-  document.getElementById('evalTop').textContent = pawns < 0 ? Math.abs(pawns) : '';
-  document.getElementById('evalBot').textContent = pawns >= 0 ? '+' + pawns : '';
+  const label = formatEval(playerCentipawns).replace(/^[+-]/, '');
+  document.getElementById('evalTop').textContent = playerCentipawns < 0 ? label : '';
+  document.getElementById('evalBot').textContent = playerCentipawns >= 0 ? '+' + label : '';
   document.getElementById('evalBot').style.color = playerColor === 'w' ? '#111' : '#fff';
 }
 
@@ -675,9 +736,24 @@ function minimaxWhite(s, depth, alpha, beta, isWhiteTurn) {
   }
 }
 
-function getPlayerAdvantageScore(s) {
-  const whiteScore = minimaxWhite(s, 2, -999999, 999999, turn === 'w');
+// 현재 state를 sideToMove가 둘 차례로 보고 플레이어 기준 형세를 구합니다.
+// Stockfish가 있으면 Stockfish로, 없으면 추천수 계산(runLocalTop3)과 같은 깊이의 내장 엔진으로 계산해
+// 착수 전 평가(prevPlayerEval)와 같은 기준으로 비교되게 합니다.
+async function evaluateForPlayer(sideToMove) {
+  if (sfReady) {
+    const res = await sfSearch(boardToFEN(state, sideToMove), { multipv: 1, skill: 20, depth: 10, maxMs: 1000 });
+    const l = res && res.lines[1];
+    if (l) return sideToMove === playerColor ? l.score : -l.score;
+  }
+  const whiteScore = minimaxWhite(state, 3, -999999, 999999, sideToMove === 'w');
   return playerColor === 'w' ? whiteScore : -whiteScore;
+}
+
+function formatEval(score) {
+  if (Math.abs(score) >= 90000) return score > 0 ? '+M' : '-M'; // 내장 엔진의 메이트 점수
+  if (Math.abs(score) >= 9000) return (score > 0 ? '+M' : '-M') + Math.round((10000 - Math.abs(score)) / 10);
+  const n = (score / 100).toFixed(1);
+  return score > 0 ? '+' + n : n;
 }
 
 function analyzeOpponentIntent(m, movedPiece, captured, openingInfo) {
@@ -714,57 +790,34 @@ function generateMoveReason(m) {
   if (reasons.length === 0) reasons.push('상대 반격을 차단하고 다음 전술적 공격을 준비하는 견고한 수입니다');
   return reasons.join('. ') + '.';
 }
-function analyzeTop3ForPlayer() {
+async function analyzeTop3ForPlayer() {
   if (turn !== playerColor || appMode !== 'game') return;
-  recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">Stockfish 19 최선의 수 분석 중...</div>';
+  top3Moves = []; arrowLayer.innerHTML = '';
+  if (sfLoading) {
+    recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">엔진 로딩 중...</div>';
+    return; // 로딩이 끝나거나 내장 엔진으로 전환되면 다시 호출됩니다.
+  }
+  recListEl.innerHTML = '<div style="color:#aaa; font-size:13px;">' + (sfReady ? 'Stockfish 19' : '내장 엔진') + ' 최선의 수 분석 중...</div>';
+  const gen = searchGen;
+  const stillValid = () => gen === searchGen && turn === playerColor && appMode === 'game';
 
   if (sfReady) {
-    const fen = boardToFEN(state, playerColor);
-    const multiMoves = [];
-    let currentScore = 0;
-    let finished = false;
-
-    const finalize = () => {
-      if (finished) return;
-      finished = true;
-      sfCallback = null;
-      top3Moves = [multiMoves.at(1), multiMoves.at(2), multiMoves.at(3)].filter(item => item && item.move);
-      if (top3Moves.length === 0) { runLocalTop3(); return; }
-      prevPlayerEval = currentScore;
-      updateEvalBar(prevPlayerEval);
-      renderTop3List();
-    };
-
-    sfCallback = function(line) {
-      if (turn !== playerColor || appMode !== 'game') return;
-      if (line.startsWith('info') && line.includes('multipv') && line.includes(' pv ')) {
-        const mpMatch = line.match(/multipv (\d+)/);
-        const pvMatch = line.match(/ pv ([a-h1-8qrbn]+)/);
-        const cpMatch = line.match(/score cp (-?\d+)/);
-        const mateMatch = line.match(/score mate (-?\d+)/);
-        if (mpMatch && pvMatch) {
-          const rank = parseInt(mpMatch.at(1), 10);
-          let sc = 0;
-          if (cpMatch) sc = parseInt(cpMatch.at(1), 10);
-          else if (mateMatch) sc = parseInt(mateMatch.at(1), 10) > 0 ? 9900 : -9900;
-          const mObj = uciToMoveObj(pvMatch.at(1), state, playerColor);
-          if (mObj) multiMoves[rank] = { move: mObj, score: sc };
-          if (rank === 1) currentScore = sc;
-        }
-      } else if (line.startsWith('bestmove')) {
-        finalize();
+    const res = await sfSearch(boardToFEN(state, playerColor), { multipv: 3, skill: 20, depth: 10, maxMs: 1500 });
+    if (!stillValid()) return;
+    if (res) {
+      const items = [1, 2, 3].map(k => res.lines[k]).filter(Boolean)
+        .map(l => ({ move: uciToMoveObj(l.uci, state, playerColor), score: l.score }))
+        .filter(item => item.move);
+      if (items.length > 0) {
+        top3Moves = items;
+        prevPlayerEval = items[0].score;
+        updateEvalBar(prevPlayerEval);
+        renderTop3List();
+        return;
       }
-    };
-
-    sfWorker.postMessage('stop');
-    sfWorker.postMessage('setoption name MultiPV value 3');
-    sfWorker.postMessage('setoption name Skill Level value 20');
-    sfWorker.postMessage('position fen ' + fen);
-    sfWorker.postMessage('go depth 9');
-    setTimeout(finalize, 1200);
-  } else {
-    setTimeout(runLocalTop3, 40);
+    }
   }
+  setTimeout(() => { if (stillValid()) runLocalTop3(); }, 40);
 }
 
 function runLocalTop3() {
@@ -795,7 +848,7 @@ function renderTop3List() {
     if (!piece) return;
     const pName = pieceNames[piece.toLowerCase()];
     const label = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pName + ' (' + toCoord(m.fr, m.fc) + ' → ' + toCoord(m.tr, m.tc) + ')';
-    const evalNum = (item.score / 100).toFixed(1), evalText = evalNum > 0 ? '+' + evalNum : evalNum;
+    const evalText = formatEval(item.score);
     html += `<div class="rec-item" onclick="highlightRec(${idx})"><div class="rec-header"><span class="badge-${idx + 1}">${idx + 1}순위: ${label}</span><span style="font-size:12px; color:#aaa;">형세 ${evalText}</span></div><div class="rec-reason">${generateMoveReason(m)}</div></div>`;
   });
   recListEl.innerHTML = html;
@@ -838,6 +891,7 @@ function changePuzzleRating() {
   puzzleIdx = 0; loadPuzzle(puzzleIdx);
 }
 function loadPuzzle(idx) {
+  cancelSearches();
   const pz = filteredPuzzles.at(idx % filteredPuzzles.length);
   puzzleStep = 0;
   const expanded = pz.rows.map(r => {
@@ -858,9 +912,9 @@ function loadPuzzle(idx) {
 function showPuzzleHint() {
   const pz = filteredPuzzles.at(puzzleIdx % filteredPuzzles.length);
   const targetMove = pz.line.at(puzzleStep);
-  if (!targetMove) return;
+  if (!targetMove || turn !== 'w') return;
   selected = { r: targetMove.fr, c: targetMove.fc };
-  validMoves = [{ tr: targetMove.tr, tc: targetMove.tc }];
+  validMoves = getLegalMovesForSquare(state, targetMove.fr, targetMove.fc).filter(m => m.tr === targetMove.tr && m.tc === targetMove.tc);
   renderBoard();
   coachEl.innerHTML += '<br><br>💡 <b>힌트:</b> 표시된 기물을 목표 칸으로 이동해 보세요!';
 }
@@ -869,6 +923,7 @@ function nextPuzzle() { puzzleIdx++; loadPuzzle(puzzleIdx); }
 function loadOpening() {
   const idx = parseInt(document.getElementById('openingSelect').value, 10);
   const op = openingsData.at(idx);
+  cancelSearches();
   openingStep = 0;
   initBoard(); renderBoard();
   statusEl.textContent = op.name;
@@ -877,9 +932,9 @@ function loadOpening() {
 function showOpeningHint() {
   const idx = parseInt(document.getElementById('openingSelect').value, 10);
   const target = openingsData.at(idx).steps.at(openingStep);
-  if (!target) return;
+  if (!target || turn !== 'w') return;
   selected = { r: target.m.fr, c: target.m.fc };
-  validMoves = [{ tr: target.m.tr, tc: target.m.tc, castle: target.m.castle }];
+  validMoves = getLegalMovesForSquare(state, target.m.fr, target.m.fc).filter(m => m.tr === target.m.tr && m.tc === target.m.tc);
   renderBoard();
 }
 
@@ -970,7 +1025,9 @@ function handlePuzzleMove(move) {
     playSound('check');
     coachEl.innerHTML = '✅ <b>정확한 수입니다!</b> 상대가 최선의 방어로 응수합니다. 끝까지 마무리하세요!';
     turn = 'b';
+    const gen = searchGen;
     setTimeout(() => {
+      if (gen !== searchGen) return;
       const reply = pz.line.at(puzzleStep);
       state = applyMoveToState(state, reply).nextState;
       lastMove = reply; puzzleStep++; playSound('move');
@@ -998,7 +1055,9 @@ function handleOpeningMove(move) {
     }
     const blackStep = op.steps.at(openingStep);
     turn = 'b';
+    const gen = searchGen;
     setTimeout(() => {
+      if (gen !== searchGen) return;
       state = applyMoveToState(state, blackStep.m).nextState;
       lastMove = blackStep.m; playSound('move');
       openingStep++; renderBoard();
@@ -1016,8 +1075,9 @@ function finishPromotion(chosenPiece) {
   if (pendingPromotion) { const m = pendingPromotion; pendingPromotion = null; executePlayerMove(m, chosenPiece); }
 }
 
-function executePlayerMove(m, promoPiece) {
-  history.push(cloneState(state));
+async function executePlayerMove(m, promoPiece) {
+  cancelSearches(); // 아직 돌고 있는 추천수 분석을 중단
+  history.push({ state: cloneState(state), moveCount, prevPlayerEval, lastMove });
   arrowLayer.innerHTML = '';
   const piece = state.board.at(m.fr).at(m.fc);
   const pickedRank = top3Moves.findIndex(item => item.move.fr === m.fr && item.move.fc === m.fc && item.move.tr === m.tr && item.move.tc === m.tc);
@@ -1027,28 +1087,37 @@ function executePlayerMove(m, promoPiece) {
   lastPlayerMoveNotation = (piece.toLowerCase() === 'p' ? '' : piece.toUpperCase()) + toSq;
   const res = applyMoveToState(state, m, promoPiece);
   state = res.nextState; lastMove = m; selected = null; validMoves = []; moveCount++;
+  turn = aiColor; // 평가가 끝날 때까지 추가 입력을 막고, 이제 AI가 둘 차례임을 반영
+  top3Moves = [];
   renderBoard();
-
-  const afterScore = getPlayerAdvantageScore(state);
-  updateEvalBar(afterScore);
-  const scoreDrop = prevPlayerEval - afterScore;
 
   const aiLegal = getAllLegalMoves(state, aiColor), aiInCheck = isKingInCheck(state.board, aiColor);
   if (aiLegal.length === 0) {
+    playSound(aiInCheck ? 'check' : 'move');
     statusEl.textContent = aiInCheck ? '🎉 체크메이트 승리!' : '🤝 스테일메이트 무승부!';
     coachEl.innerHTML = aiInCheck ? '완벽한 체크메이트입니다! 축하합니다!' : '스테일메이트 무승부입니다.';
     recListEl.innerHTML = '게임 종료'; turn = 'end'; return;
   }
 
+  if (aiInCheck) playSound('check');
+  else if (m.castle) playSound('castle');
+  else if (res.captured) playSound('capture');
+  else playSound('move');
+
+  statusEl.textContent = 'AI가 수읽기 중...';
+  recListEl.innerHTML = '<div style="color:#888; font-size:13px;">AI가 응수할 때까지 대기 중...</div>';
+
+  // 블런더 판정: 착수 전 최선 평가(prevPlayerEval)와 착수 후 평가(AI 차례 기준)를 같은 엔진으로 비교
+  const gen = searchGen;
+  const afterScore = await evaluateForPlayer(aiColor);
+  if (gen !== searchGen) return;
+  updateEvalBar(afterScore);
+  const scoreDrop = prevPlayerEval - afterScore;
+
   let blunderHtml = '';
   if (scoreDrop >= 160 && pickedRank === -1) {
     playSound('blunder');
-    blunderHtml = `<div class="blunder-alert">🚨 <b>블런더(치명적 실수) 경고!</b><br>방금 수로 형세가 약 <b>${(scoreDrop / 100).toFixed(1)}점</b> 급락했습니다. <b>[↩ 무르기]</b>로 돌아가 파란 화살표를 확인해 보세요!</div>`;
-  } else {
-    if (aiInCheck) playSound('check');
-    else if (m.castle) playSound('castle');
-    else if (res.captured) playSound('capture');
-    else playSound('move');
+    blunderHtml = `<div class="blunder-alert">🚨 <b>블런더(치명적 실수) 경고!</b><br>방금 수로 형세가 약 <b>${Math.min(scoreDrop / 100, 99).toFixed(1)}점</b> 급락했습니다. <b>[↩ 무르기]</b>로 돌아가 파란 화살표를 확인해 보세요!</div>`;
   }
 
   const moveText = m.castle ? (m.castle.endsWith('K') ? '킹사이드 캐슬링' : '퀸사이드 캐슬링') : pieceNames[piece.toLowerCase()] + ' → ' + toSq;
@@ -1057,14 +1126,12 @@ function executePlayerMove(m, promoPiece) {
   else if (pickedRank === 1 || pickedRank === 2) fb += '<span style="color:#60a5fa;">(👍 ' + (pickedRank + 1) + '순위 우수 수)</span>';
   lastPlayerFeedback = fb; coachEl.innerHTML = fb;
 
-  turn = aiColor;
-  statusEl.textContent = 'AI가 수읽기 중...';
-  recListEl.innerHTML = '<div style="color:#888; font-size:13px;">AI가 응수할 때까지 대기 중...</div>';
-  setTimeout(makeAIMove, 120);
+  setTimeout(() => { if (gen === searchGen) makeAIMove(); }, 120);
 }
 
-function makeAIMove() {
+async function makeAIMove() {
   const aiColor = playerColor === 'w' ? 'b' : 'w';
+  if (appMode !== 'game' || turn !== aiColor) return;
   const moves = getAllLegalMoves(state, aiColor);
   if (moves.length === 0) return;
 
@@ -1081,36 +1148,28 @@ function makeAIMove() {
   }
 
   const rating = parseInt(document.getElementById('difficulty').value, 10);
+  const gen = searchGen;
   if (sfReady) {
     const skillMap = { 1200: 3, 1600: 8, 2000: 14, 2600: 20 };
     const depthMap = { 1200: 4, 1600: 6, 2000: 8, 2600: 10 };
-    sfCallback = function(line) {
-      if (turn !== aiColor || appMode !== 'game') return;
-      if (line.startsWith('bestmove')) {
-        sfCallback = null;
-        const uci = line.split(' ').at(1);
-        const mObj = uciToMoveObj(uci, state, aiColor) || moves.at(0);
-        finishAIMove(mObj, null);
-      }
-    };
-    sfWorker.postMessage('stop');
-    sfWorker.postMessage('setoption name MultiPV value 1');
-    sfWorker.postMessage('setoption name Skill Level value ' + (skillMap[rating] || 14));
-    sfWorker.postMessage('position fen ' + boardToFEN(state, aiColor));
-    sfWorker.postMessage('go depth ' + (depthMap[rating] || 8));
-  } else {
-    const depth = rating >= 2000 ? 4 : 3;
-    const evaluated = [];
-    for (const m of moves) {
-      const ns = applyMoveToState(state, m).nextState;
-      const whiteSc = minimaxWhite(ns, depth - 1, -999999, 999999, aiColor === 'b');
-      evaluated.push({ move: m, score: aiColor === 'w' ? whiteSc : -whiteSc });
-    }
-    evaluated.sort((a, b) => b.score - a.score);
-    const topScore = evaluated.at(0).score;
-    const diversePool = evaluated.filter(item => topScore - item.score <= 35).slice(0, 3);
-    finishAIMove(diversePool.at(Math.floor(Math.random() * diversePool.length)).move, null);
+    const res = await sfSearch(boardToFEN(state, aiColor), { multipv: 1, skill: skillMap[rating] || 14, depth: depthMap[rating] || 8 });
+    if (gen !== searchGen || appMode !== 'game' || turn !== aiColor) return;
+    const mObj = res && uciToMoveObj(res.bestmove, state, aiColor);
+    if (mObj) { finishAIMove(mObj, null); return; }
   }
+
+  const depth = rating >= 2000 ? 4 : 3;
+  const evaluated = [];
+  for (const m of moves) {
+    const ns = applyMoveToState(state, m).nextState;
+    const whiteSc = minimaxWhite(ns, depth - 1, -999999, 999999, aiColor === 'b');
+    evaluated.push({ move: m, score: aiColor === 'w' ? whiteSc : -whiteSc });
+  }
+  if (gen !== searchGen) return;
+  evaluated.sort((a, b) => b.score - a.score);
+  const topScore = evaluated.at(0).score;
+  const diversePool = evaluated.filter(item => topScore - item.score <= 35).slice(0, 3);
+  finishAIMove(diversePool.at(Math.floor(Math.random() * diversePool.length)).move, null);
 }
 
 function finishAIMove(bestMove, openingInfo) {
@@ -1143,8 +1202,11 @@ function finishAIMove(bestMove, openingInfo) {
 
 function undoMove() {
   if (history.length > 0 && !pendingPromotion && appMode === 'game') {
-    state = history.pop();
-    turn = playerColor; selected = null; validMoves = []; lastMove = null;
+    cancelSearches(); // AI가 생각 중이었다면 그 결과를 버림
+    const h = history.pop();
+    state = h.state; moveCount = h.moveCount; prevPlayerEval = h.prevPlayerEval; lastMove = h.lastMove;
+    turn = playerColor; selected = null; validMoves = [];
+    updateEvalBar(prevPlayerEval);
     renderBoard(); statusEl.textContent = '당신의 차례입니다.';
     coachEl.innerHTML = '한 수를 물렸습니다. 파란 화살표와 추천 후보수를 참고해 다시 두어보세요!';
     analyzeTop3ForPlayer();
@@ -1152,6 +1214,7 @@ function undoMove() {
 }
 
 function resetGame() {
+  cancelSearches();
   promoOverlay.style.display = 'none';
   initBoard();
   renderBoard();
@@ -1163,7 +1226,8 @@ function resetGame() {
     statusEl.textContent = 'AI(백)가 첫 수를 구상 중...';
     coachEl.innerHTML = '흑(Black) 진영으로 시작합니다! 백의 첫 수에 맞춰 방어 오프닝을 펼쳐보세요.';
     recListEl.innerHTML = '<div style="color:#888; font-size:13px;">백의 첫 수를 기다리는 중...</div>';
-    setTimeout(makeAIMove, 250);
+    const gen = searchGen;
+    setTimeout(() => { if (gen === searchGen) makeAIMove(); }, 250);
   }
 }
 
